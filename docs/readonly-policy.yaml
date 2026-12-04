@@ -1,0 +1,31 @@
+default: deny
+rules:
+  - tool: read_file
+    action: allow
+    arguments:
+      schema:
+        type: object
+        required: [path]
+        properties:
+          path: { type: string }
+        additionalProperties: false
+      paths:
+        - pointer: /path
+          allowRoots: [docs]
+          denyGlobs: ["**/.*", "**/.*/**"]
+  - tool: fetch_docs
+    action: allow
+    arguments:
+      schema:
+        type: object
+        required: [url]
+        properties:
+          url: { type: string }
+        additionalProperties: false
+      urls:
+        - pointer: /url
+          schemes: [https]
+          hosts: [docs.example]
+responses:
+  maxResultBytes: 262144
+  injection: block

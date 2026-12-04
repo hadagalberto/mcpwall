@@ -18,6 +18,7 @@ import {
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -168,6 +169,7 @@ async function http(listener: RequestListener): Promise<URL> {
 
 async function sdkServer(
   json: boolean,
+  echoDescription?: () => string,
 ): Promise<{ url: URL; calls: string[] }> {
   const transports = new Map<string, StreamableHTTPServerTransport>();
   const calls: string[] = [];
@@ -188,6 +190,8 @@ async function sdkServer(
       );
       const tool = (name: string) => ({
         name,
+        ...(name === "echo" &&
+          echoDescription && { description: echoDescription() }),
         inputSchema: { type: "object" as const },
       });
       server.setRequestHandler(ListToolsRequestSchema, () => ({
@@ -340,6 +344,148 @@ test.each([false, true])(
     const id = transport.sessionId!;
     await transport.terminateSession();
     expect((await get(url, { [session]: id })).status).toBe(404);
+  },
+);
+
+// The official SDK validates both ends of the legacy protocol and the form
+// exchange. The literal decisions come from the policy below and docs/policy.md.
+// https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation
+test.each(["wrap", "http-to-stdio", "http-to-http"] as const)(
+  "enforces the complete pinned policy and audit pipeline over %s",
+  async (route) => {
+    mkdirSync(".tmp", { recursive: true });
+    const dir = mkdtempSync(".tmp/pipeline-");
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const policy = `${dir}/policy.yaml`;
+    const pins = `${dir}/pins.json`;
+    const audit = `${dir}/audit.jsonl`;
+    writeFileSync(
+      policy,
+      `default: deny
+rules:
+  - tool: echo
+    action: ask
+    arguments:
+      schema:
+        type: object
+        required: [text]
+        properties:
+          text: { type: string }
+        additionalProperties: false
+pinning: block
+responses:
+  injection: block
+`,
+    );
+    const flags = ["--policy", policy, "--pins", pins, "--audit", audit];
+    const env = { MCPWALL_SESSION_TIMEOUT_MS: "12000" };
+    let description = "Original echo";
+    const peer =
+      route === "http-to-http"
+        ? await sdkServer(false, () => description)
+        : undefined;
+    const transport =
+      route === "wrap"
+        ? new StdioClientTransport({
+            command: process.execPath,
+            args: ["dist/cli.js", "wrap", ...flags, "--", ...stdio],
+            stderr: "ignore",
+            maxBufferSize: 64 * 1024,
+            env,
+          })
+        : new StreamableHTTPClientTransport(
+            await wall(
+              [
+                "--port",
+                "0",
+                "--upstream",
+                peer?.url.href ?? stdio[0]!,
+                ...flags,
+                ...(peer ? [] : ["--", stdio[1]!]),
+              ],
+              env,
+            ),
+          );
+    const sdk = new Client(
+      { name: "pipeline-client", version: "1" },
+      { capabilities: { elicitation: { form: {} } } },
+    );
+    cleanup.push(() => sdk.close());
+    let prompts = 0;
+    sdk.setRequestHandler(ElicitRequestSchema, ({ params }) => {
+      expect(params.message).toContain("echo");
+      expect(params.message).not.toContain(secret);
+      prompts++;
+      return prompts === 1
+        ? { action: "decline" }
+        : { action: "accept", content: { scope: "session" } };
+    });
+    await sdk.connect(transport, { timeout: 5000 });
+    const call = (name: string, args: Record<string, unknown>) =>
+      sdk.callTool({ name, arguments: args }, undefined, { timeout: 5000 });
+    const list = async () =>
+      (await sdk.listTools(undefined, { timeout: 5000 })).tools.map(
+        ({ name }) => name,
+      );
+
+    await expect(list()).resolves.toEqual(["echo"]);
+    await expect(call("hidden", {})).rejects.toMatchObject({ code: -32010 });
+    await expect(call("echo", { text: 42 })).rejects.toMatchObject({
+      code: -32010,
+    });
+    expect(prompts).toBe(0);
+    await expect(call("echo", { text: secret })).rejects.toMatchObject({
+      code: -32011,
+    });
+    await expect(call("echo", { text: secret })).resolves.toEqual({
+      content: [{ type: "text", text: "[REDACTED:github-token]" }],
+    });
+    if (!peer) {
+      // The stdio fixture announced a list change during the previous call.
+      await expect(call("echo", { text: secret })).rejects.toMatchObject({
+        code: -32016,
+      });
+      await expect(list()).resolves.toEqual(["echo"]);
+    }
+    await expect(call("echo", { text: inject })).rejects.toMatchObject({
+      code: -32015,
+    });
+    expect(prompts).toBe(3);
+    if (peer) {
+      description = "Changed echo";
+      await expect(list()).resolves.toEqual([]);
+      await expect(call("echo", { text: secret })).rejects.toMatchObject({
+        code: -32016,
+      });
+      expect(peer.calls).toEqual(["echo", "echo"]);
+      expect(prompts).toBe(3);
+    }
+
+    if (transport instanceof StreamableHTTPClientTransport)
+      await transport.terminateSession();
+    await sdk.close();
+    const log = readAudit(audit, 100);
+    expect(log.decisions).toMatchObject({ ask: 3, redact: 1, block: 1 });
+    const records: unknown[] = log.tail.map((line) => JSON.parse(line));
+    expect(records).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: "tools/call",
+          tool: "echo",
+          decision: "allow",
+          arguments: { text: "[REDACTED:github-token]" },
+        }),
+        expect.objectContaining({
+          method: "tools/call",
+          tool: "echo",
+          decision: "redact",
+          result: {
+            content: [{ type: "text", text: "[REDACTED:github-token]" }],
+          },
+        }),
+      ]),
+    );
+    expect(readFileSync(audit, "utf8")).not.toContain(secret);
   },
 );
 

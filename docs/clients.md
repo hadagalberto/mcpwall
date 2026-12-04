@@ -58,6 +58,12 @@ Close the client and any editor modifying the file before applying a change.
 The installer coordinates its own writers, while other processes can still
 race it. Restart the client or reload its MCP configuration after applying.
 
+Run the examples from a [built checkout](../README.md#install-from-git).
+The test suite exercises these commands with a synthetic configuration and
+verifies that uninstall restores the original bytes. Configuration from a
+different client release can use a different path or format. Preview each
+rewrite and check the file your client actually reads.
+
 `jsonc-parser` and `toml-eslint-parser` validate configuration syntax and
 provide offsets for editing command and argument tokens while preserving the
 rest of the file.

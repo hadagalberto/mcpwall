@@ -22,7 +22,10 @@
     "dist",
     "docs",
     "schema",
-    "README.pt-BR.md"
+    "README.pt-BR.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "test/fixtures/injection-corpus.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -30,6 +33,7 @@
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "test": "npm run build && vitest run",
     "test:coverage": "npm run build && vitest run --coverage",
+    "bench:overhead": "node test/bench/overhead.mjs",
     "check:package": "npm pack --dry-run && publint --strict && attw --profile esm-only --pack ."
   },
   "devDependencies": {

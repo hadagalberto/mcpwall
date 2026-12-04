@@ -144,3 +144,10 @@ from accidental overwrite.
 - CI (GitHub Actions): ubuntu, windows, macos × Node 22 and 24; lint, typecheck, tests, coverage ≥ 90 % lines, package contents check (`npm pack --dry-run`, publint, attw).
 - Docs: README (en) + README.pt-BR.md, `docs/policy.md`, `docs/threat-model.md` (what is and is not protected; the wall cannot stop a malicious server from doing harm outside MCP), `docs/clients.md`, CHANGELOG.
 - Install from git/source documented. Nothing is published. A release workflow may exist but only `workflow_dispatch` with a dry run by default.
+
+Milestone 6 exercises the policy, approval, pin, scanning and audit pipeline
+with independent SDK endpoints on all three transport routes. The
+[threat model](docs/threat-model.md) records the scope of those protections.
+The [overhead benchmark](docs/benchmark.md) uses a direct stdio baseline
+to isolate the per-call cost of transparent wrapping and policy enforcement
+from server startup and network latency.

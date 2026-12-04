@@ -1,15 +1,25 @@
 # mcpwall
 
+[English](README.md)
+
 O mcpwall aplica políticas às mensagens JSON-RPC entre clientes e servidores
 MCP. Ele pode executar um servidor stdio ou fornecer um endpoint Streamable
 HTTP conectado a um servidor stdio ou HTTP. O proxy correlaciona respostas
 com suas requisições e encaminha cancelamentos. Sessões legadas também
 permitem sampling e elicitação.
 
-## Executar a partir do código-fonte
+## Instalar a partir do Git
 
-No repositório, use Node.js 22 ou superior, execute `npm ci` e depois
-`npm run build`. Para testar com o servidor sintético do projeto, execute:
+Com Git e Node.js 22 ou superior, clone o repositório e compile a CLI.
+
+```sh
+git clone https://github.com/hadagalberto/mcpwall.git
+cd mcpwall
+npm ci
+npm run build
+```
+
+Inicie o proxy com o servidor MCP sintético do projeto.
 
 ```sh
 node dist/cli.js wrap -- node test/fixtures/sdk-server.mjs
@@ -38,6 +48,8 @@ sinalizar ou bloquear suspeitas de injeção de prompt e limitar o tamanho
 dos resultados. Use `wrap --pins` para detectar alterações nas definições
 das ferramentas. O servidor é executado com as permissões do usuário.
 Consulte o [guia de políticas](docs/policy.md) para ver exemplos e limitações.
+A [política de leitura](docs/readonly-policy.yaml) mostra como permitir
+argumentos com caminhos e URLs específicos.
 
 O [guia de aprovações e auditoria](docs/operations.md) explica como aprovar
 chamadas e verificar os registros. O [guia de clientes](docs/clients.md) mostra
@@ -54,3 +66,13 @@ node dist/cli.js serve --port 0 --upstream node -- test/fixtures/sdk-server.mjs
 Configure o cliente com a URL `/mcp` exibida na saída padrão. `--port 0`
 seleciona uma porta disponível. Para conectar um servidor HTTP, passe a URL
 do endpoint em `--upstream`. Consulte o [guia do transporte HTTP](docs/http.md).
+
+## Limitações
+
+O [modelo de ameaças](docs/threat-model.md) descreve o alcance das políticas e
+o que depende do cliente, do servidor e do ambiente de execução. A análise de
+resultados usa padrões e heurísticas que podem deixar passar credenciais e
+instruções maliciosas. A auditoria depende de um ponto de verificação confiável.
+
+Veja também o [benchmark](docs/benchmark.md), o [histórico de mudanças](CHANGELOG.md)
+e o [guia de contribuição](CONTRIBUTING.md).

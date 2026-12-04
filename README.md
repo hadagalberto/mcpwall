@@ -1,15 +1,24 @@
 # mcpwall
 
+[Português do Brasil](README.pt-BR.md)
+
 mcpwall enforces policy on JSON-RPC traffic between an MCP client and server.
 It can wrap a stdio server or serve a Streamable HTTP endpoint backed by a
 stdio or HTTP server. It supports request correlation and cancellation,
 including sampling and elicitation during a legacy MCP session.
 
-## Run from source
+## Install from Git
 
-In a checkout, use Node.js 22 or later, run `npm ci`, and run `npm run build`.
-This starts the wrapper with the repository's synthetic MCP server. The fixture
-requires the installed development dependencies.
+With Git and Node.js 22 or later, clone the repository and build the CLI.
+
+```sh
+git clone https://github.com/hadagalberto/mcpwall.git
+cd mcpwall
+npm ci
+npm run build
+```
+
+Start the wrapper with the repository's synthetic MCP server.
 
 ```sh
 node dist/cli.js wrap -- node test/fixtures/sdk-server.mjs
@@ -44,7 +53,8 @@ apply per-session limits. Response policies can redact secrets, flag or
 block suspected prompt injection, and limit result size. Use `wrap --pins`
 to detect changes to advertised tool definitions. The
 [policy guide](docs/policy.md) covers configuration, pin approval and error
-codes.
+codes. The [read-only policy](docs/readonly-policy.yaml) shows how to allow
+selected path and URL arguments.
 
 Use [approvals and audit](docs/operations.md) for human approval of `ask`
 rules and verification of redacted, rotating audit logs. The
@@ -66,6 +76,8 @@ audit options as `wrap`. See the [HTTP transport guide](docs/http.md).
 
 ## Known limitations
 
+- The [threat model](docs/threat-model.md) describes what the proxy mediates
+  and which capabilities remain with the MCP client and upstream server.
 - Argument rules and result scanning require `--policy`. Upstream programs
   run with the caller's permissions. See the [policy limitations](docs/policy.md#known-limitations)
   for the scope of tool filtering, argument checks and approval decisions.
@@ -79,3 +91,6 @@ audit options as `wrap`. See the [HTTP transport guide](docs/http.md).
 - Shutdown manages the direct subprocess. Any descendant processes are the
   upstream's responsibility. Windows reports forced termination as an exit
   status.
+
+See the [overhead benchmark](docs/benchmark.md), [changelog](CHANGELOG.md)
+and [contributing guide](CONTRIBUTING.md).

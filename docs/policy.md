@@ -7,6 +7,8 @@ one document with string mapping keys. The loader reports errors with one-based
 line and column numbers. Duplicate keys, aliases and unresolved YAML tags are
 rejected.
 
+## Examples
+
 From the repository root, validate the [example policy](example-policy.yaml),
 dry-run a call and start a wrapped test server.
 
@@ -29,6 +31,15 @@ request. It prints an `action`, the one-based `rule` if one matched, and a
 policy against the current filesystem without starting a server or consuming
 rate or concurrency capacity. Both commands exit with status 0 on successful
 evaluation and 2 on invalid invocation, policy or input.
+
+The [read-only example](readonly-policy.yaml) permits a file argument under
+`docs/` with dotfiles excluded and accepts HTTPS URLs for the literal host
+`docs.example`. Its default denies all other calls. This dry run exercises
+the URL constraint without making a network request.
+
+```sh
+node dist/cli.js test docs/readonly-policy.yaml --call '{"name":"fetch_docs","arguments":{"url":"https://127.0.0.1/sample"}}'
+```
 
 ## Rule matching
 
@@ -241,3 +252,6 @@ lock or invalid pin file causes the check to fail closed.
 The runtime uses `yaml` for source locations and YAML parsing, `ajv` for both
 schema validators, and `re2js` for regexes and globs without native build
 dependencies.
+
+See the [threat model](threat-model.md) for the assumptions that apply across
+policy, transport and local state.
