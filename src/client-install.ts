@@ -50,6 +50,38 @@ export function clientConfigPath(
     : join(config, "Claude", "claude_desktop_config.json");
 }
 
+/**
+ * Windows can start only .exe and .com images without a command shell.
+ * Node.js refuses .cmd and .bat files without `shell: true`
+ * (https://nodejs.org/api/child_process.html#spawning-bat-and-cmd-files-on-windows),
+ * and mcpwall never uses a shell. Return the batch file a command would run
+ * instead of an image, or undefined when it is launchable or unknown.
+ */
+export function windowsBatchTarget(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  exists: (file: string) => boolean = (file) => {
+    try {
+      return lstatSync(file).isFile();
+    } catch {
+      return false;
+    }
+  },
+): string | undefined {
+  const extension = path.win32.extname(command).toLowerCase();
+  if (extension === ".cmd" || extension === ".bat") return command;
+  if (extension || /[\\/:]/.test(command)) return undefined;
+  const directories = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
+  // libuv searches every PATH entry for .com and .exe images only, so an
+  // image anywhere on PATH launches even if a shim appears earlier.
+  const candidates = (suffixes: string[]) =>
+    directories.flatMap((directory) =>
+      suffixes.map((suffix) => path.win32.join(directory, command + suffix)),
+    );
+  if (candidates([".com", ".exe"]).some(exists)) return undefined;
+  return candidates([".cmd", ".bat"]).find(exists);
+}
+
 interface Receipt {
   version: 1;
   client: Client;
@@ -174,13 +206,23 @@ export function configureClient(
     if (previous && digest === previous.after) return summary;
     const wrapper = options.get("--wrapper");
     const policy = options.get("--policy");
+    const seen: string[] = [];
     const edited = editConfig(decodeUtf8(bytes), client, {
       command: wrapper ?? process.execPath,
       prefix: wrapper
         ? []
         : [fileURLToPath(new URL("./cli.js", import.meta.url))],
       ...(policy && { policy: path.resolve(policy) }),
+      seen,
     });
+    if (process.platform === "win32")
+      for (const command of seen) {
+        const batch = windowsBatchTarget(command, env);
+        if (batch)
+          throw new Error(
+            `Cannot wrap ${command}: it runs the batch file ${batch}, which Windows starts only through a command shell, and mcpwall launches upstreams without one. Point the entry at the program's .exe or at node with the package's JavaScript entry, then run install again`,
+          );
+      }
     summary.changed = edited.count;
     if (!edited.count || dryRun) return summary;
     if (Buffer.byteLength(edited.source) > maxConfig)

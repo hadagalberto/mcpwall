@@ -21,6 +21,12 @@ Copilot user `mcp-config.json` or workspace `.mcp.json`, pass its path with
 [VS Code MCP reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration)
 for how to make editor-managed servers available to that harness.
 
+On Windows, `wrap` starts upstreams without a command shell, which can launch
+only `.exe` and `.com` programs. The installer refuses a configuration whose
+command is, or resolves on `PATH` to, a `.cmd` or `.bat` shim such as `npx`,
+because the wrapped entry could not start. Change that entry to the
+program's `.exe` or to `node` with the package's JavaScript entry first.
+
 This example uses an existing Cursor fixture named `mcp.json`. Preview the
 number of server entries to wrap.
 

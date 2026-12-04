@@ -12,7 +12,7 @@ import { PassThrough, Writable } from "node:stream";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AuditLog } from "../src/audit.js";
 import { canonicalJson } from "../src/jcs.js";
-import { clientConfigPath } from "../src/client-install.js";
+import { clientConfigPath, windowsBatchTarget } from "../src/client-install.js";
 import { Router } from "../src/router.js";
 import { parseMessage } from "../src/jsonrpc.js";
 import { compilePolicy } from "../src/policy-load.js";
@@ -671,6 +671,64 @@ test.each(clients)(
           .stdout,
       ).changed,
     ).toBe(0);
+  },
+);
+
+test("identifies Windows commands that resolve to batch files", () => {
+  // Without a shell, CreateProcess starts .exe and .com images, and Node.js
+  // rejects .cmd/.bat files: https://nodejs.org/api/child_process.html#spawning-bat-and-cmd-files-on-windows
+  const files = new Set([
+    "C:\\tools\\npx.cmd",
+    "C:\\bin\\node.exe",
+    "C:\\tools\\node.cmd",
+    "C:\\tools\\legacy.bat",
+  ]);
+  const exists = (file: string) => files.has(file);
+  const env = { PATH: "C:\\bin;;C:\\tools" };
+  expect(windowsBatchTarget("npx", env, exists)).toBe("C:\\tools\\npx.cmd");
+  expect(windowsBatchTarget("legacy", env, exists)).toBe(
+    "C:\\tools\\legacy.bat",
+  );
+  // An image anywhere on PATH launches, whatever the shim order.
+  expect(windowsBatchTarget("node", env, exists)).toBeUndefined();
+  expect(
+    windowsBatchTarget("node", { PATH: "C:\\tools;C:\\bin" }, exists),
+  ).toBeUndefined();
+  expect(windowsBatchTarget("missing", env, exists)).toBeUndefined();
+  expect(windowsBatchTarget("D:\\x\\run.CMD", {}, exists)).toBe(
+    "D:\\x\\run.CMD",
+  );
+  expect(windowsBatchTarget("C:\\x\\tool.exe", env, exists)).toBeUndefined();
+  expect(windowsBatchTarget("npx", { Path: "C:\\tools" }, exists)).toBe(
+    "C:\\tools\\npx.cmd",
+  );
+});
+
+test.runIf(process.platform === "win32")(
+  "install refuses on Windows to wrap a server launched through a batch shim",
+  async () => {
+    const filename = path.join(dir, "mcp.json");
+    const source = '{"mcpServers":{"a":{"command":"npx","args":["fixture"]}}}';
+    writeFileSync(filename, source);
+    writeFileSync(path.join(dir, "npx.cmd"), "@echo off\r\n");
+    let stderr = "";
+    const result = await runCli(
+      ["install", "cursor", "--config", filename, "--apply"],
+      { PATH: dir },
+      {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new Writable({
+          write(chunk: Buffer, _encoding, done) {
+            stderr += chunk.toString();
+            done();
+          },
+        }),
+      },
+    );
+    expect(result.code).toBe(2);
+    expect(stderr).toContain("batch file");
+    expect(readFileSync(filename, "utf8")).toBe(source);
   },
 );
 

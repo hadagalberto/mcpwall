@@ -11,6 +11,8 @@ interface Launch {
   command: string;
   prefix: readonly string[];
   policy?: string;
+  /** Receives each upstream executable that gets wrapped. */
+  seen?: string[];
 }
 
 function insert(offset: number, value: string): Edit {
@@ -20,6 +22,7 @@ function insert(offset: number, value: string): Edit {
 function wrapperArgs(launch: Launch, command: string): string[] {
   if (!command || command.includes("\0"))
     throw new Error("Invalid MCP executable");
+  launch.seen?.push(command);
   return [
     ...launch.prefix,
     "wrap",
