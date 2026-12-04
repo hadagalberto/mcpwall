@@ -25,7 +25,8 @@
     "README.pt-BR.md",
     "CHANGELOG.md",
     "CONTRIBUTING.md",
-    "test/fixtures/injection-corpus.json"
+    "test/fixtures/injection-corpus.json",
+    "test/fixtures/injection-heldout.json"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

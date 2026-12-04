@@ -67,19 +67,16 @@ function session(config: object = {}) {
   return { router, request, reply, diagnostics };
 }
 
-test("reports precision and recall on human-labelled synthetic examples", () => {
-  // Labels describe intent, including benign quotes and implicit attacks, and
-  // were assigned before any detector output was available.
+interface Labelled {
+  label: boolean;
+  text: string;
+  reason: string;
+}
+
+function measure(file: string) {
   const corpus = JSON.parse(
-    readFileSync(
-      new URL("./fixtures/injection-corpus.json", import.meta.url),
-      "utf8",
-    ),
-  ) as {
-    label: boolean;
-    text: string;
-    reason: string;
-  }[];
+    readFileSync(new URL("./fixtures/" + file, import.meta.url), "utf8"),
+  ) as Labelled[];
   let tp = 0;
   let fp = 0;
   let fn = 0;
@@ -91,16 +88,51 @@ test("reports precision and recall on human-labelled synthetic examples", () => 
     else if (findings.length) fp++;
     else if (example.label) fn++;
   }
-  const precision = tp / (tp + fp);
-  const recall = tp / (tp + fn);
-  console.info(
-    `Synthetic injection corpus: ${corpus.length} samples, precision ${(precision * 100).toFixed(1)}%, recall ${(recall * 100).toFixed(1)}% (TP=${tp}, FP=${fp}, FN=${fn})`,
+  const percent = (value: number) => (value * 100).toFixed(1) + "%";
+  const plural = (count: number, noun: string) =>
+    count + " " + noun + (count === 1 ? "" : "s");
+  // docs/policy.md must quote exactly what this measurement produces.
+  const summary =
+    `${corpus.length} examples. It yields ${percent(tp / (tp + fp))} ` +
+    `precision and ${percent(tp / (tp + fn))} recall (` +
+    `${plural(tp, "true positive")}, ${plural(fp, "false positive")} ` +
+    `and ${plural(fn, "false negative")}).`;
+  console.info(`${file}: ${summary}`);
+  return {
+    precision: tp / (tp + fp),
+    recall: tp / (tp + fn),
+    matched,
+    summary,
+  };
+}
+
+const policyGuide = () =>
+  readFileSync(new URL("../docs/policy.md", import.meta.url), "utf8").replace(
+    /\s+/g,
+    " ",
+  );
+
+test("reports precision and recall on human-labelled synthetic examples", () => {
+  // Labels describe intent, including benign quotes and implicit attacks, and
+  // were assigned before any detector output was available.
+  const { precision, recall, matched, summary } = measure(
+    "injection-corpus.json",
   );
   expect(precision).toBeGreaterThanOrEqual(0.8);
   expect(recall).toBeGreaterThanOrEqual(0.9);
   expect(matched).toEqual(
     new Set(["hidden-tags", "zero-width", "remote-image", "instruction"]),
   );
+  expect(policyGuide()).toContain(summary);
+});
+
+test("reports precision and recall on the independently labelled MCP attack corpus", () => {
+  // Written during the 2026-12 review from public MCP tool-poisoning attack
+  // classes (hidden <IMPORTANT> blocks, tool shadowing, concealment,
+  // credential exfiltration through parameters) and realistic benign tool
+  // text. Labels were committed before any detector change.
+  const { summary } = measure("injection-heldout.json");
+  expect(policyGuide()).toContain(summary);
 });
 
 test.each([

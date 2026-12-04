@@ -169,7 +169,12 @@ start on the next line. The
 [labelled synthetic corpus](../test/fixtures/injection-corpus.json) contains
 42 examples. It yields 87.0% precision and 95.2% recall (20 true positives,
 3 false positives and 1 false negative). The test reports these values and
-enforces floors of 80% precision and 90% recall on that corpus.
+enforces floors of 80% precision and 90% recall on that corpus. That corpus
+was written alongside the detector, so it overstates recall on unfamiliar
+wording. A second [MCP attack corpus](../test/fixtures/injection-heldout.json),
+labelled during an independent review from public tool-poisoning attack
+classes, contains 40 examples. It yields 100.0% precision and 15.0% recall
+(3 true positives, 0 false positives and 17 false negatives).
 
 ## Tool pins
 
