@@ -1,0 +1,45 @@
+{
+  "name": "mcpwall",
+  "version": "0.1.0",
+  "description": "An MCP stdio proxy",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "mcpwall": "./dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/jsonrpc.d.ts",
+        "default": "./dist/jsonrpc.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "README.pt-BR.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0 && prettier --check .",
+    "test": "npm run build && vitest run",
+    "test:coverage": "npm run build && vitest run --coverage",
+    "check:package": "npm pack --dry-run && publint --strict && attw --profile esm-only --pack ."
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/node": "^22.0.0",
+    "@vitest/coverage-v8": "4.1.12",
+    "eslint": "10.16.0",
+    "prettier": "^3.6.2",
+    "publint": "^0.3.15",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.1.12"
+  }
+}

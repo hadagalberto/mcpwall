@@ -1,0 +1,5 @@
+.npm-cache/
+.tmp/
+dist/
+coverage/
+package-lock.json

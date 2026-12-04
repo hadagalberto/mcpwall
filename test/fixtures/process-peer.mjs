@@ -1,0 +1,48 @@
+import process from "node:process";
+
+switch (process.argv[2]) {
+  case "arguments":
+    process.stdout.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        method: "fixture/args",
+        params: { argv: process.argv.slice(3) },
+      }) + "\n",
+    );
+    break;
+  case "signal":
+    if (process.platform === "win32") process.exitCode = 27;
+    else process.kill(process.pid, "SIGTERM");
+    break;
+  case "eof":
+    process.stdin.resume();
+    process.stdin.on("end", () => {
+      process.stdout.write('{"jsonrpc":"2.0","method":"fixture/closed"}\n');
+      process.exitCode = 23;
+    });
+    break;
+  case "stderr":
+    process.stderr.write(Buffer.alloc(256 * 1024, 0x61));
+    process.stdout.write('{"jsonrpc":"2.0","method":"fixture/ok"}\n');
+    break;
+  case "malformed":
+    process.stdout.write("untrusted fixture diagnostic\n");
+    process.stdin.resume();
+    break;
+  case "check-input":
+    process.stdin.once("data", () =>
+      process.stderr.write("received client bytes\n"),
+    );
+    break;
+  case "oversized":
+    process.stdout.write("x".repeat(1025));
+    process.stdin.resume();
+    break;
+  case "stubborn":
+    process.on("SIGTERM", () => {});
+    process.stdout.write('{"jsonrpc":"2.0","method":"fixture/ready"}\n');
+    setInterval(() => {}, 1000);
+    break;
+  default:
+    process.exitCode = 99;
+}

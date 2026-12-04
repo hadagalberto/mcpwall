@@ -1,0 +1,48 @@
+# mcpwall
+
+mcpwall wraps an MCP stdio server and forwards JSON-RPC requests, responses, and
+notifications between the client and server. It supports request correlation and
+cancellation in both directions, including sampling and elicitation during a
+legacy MCP session.
+
+## Run from source
+
+In a checkout, use Node.js 22 or later, run `npm ci`, and run `npm run build`.
+This starts the wrapper with the repository's synthetic MCP server. The fixture
+requires the installed development dependencies.
+
+```sh
+node dist/cli.js wrap -- node test/fixtures/sdk-server.mjs
+```
+
+The package exposes the same command through the `mcpwall` bin entry. Put the
+upstream executable and its arguments after `wrap --`. On Windows, invoke a
+JavaScript entry point through Node.js when an upstream is distributed as a
+`.cmd` shim.
+
+| Environment variable         | Meaning                                                             | Default  |
+| ---------------------------- | ------------------------------------------------------------------- | -------- |
+| `MCPWALL_MAX_FRAME_BYTES`    | Maximum UTF-8 payload bytes per received line, up to 256 MiB        | 16 MiB   |
+| `MCPWALL_SESSION_TIMEOUT_MS` | Maximum subprocess lifetime before shutdown begins, in milliseconds | 86400000 |
+
+The wrapper carries [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28)
+per-request metadata and [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25)
+handshake traffic. The endpoints handle version agreement. The SDK interop
+suite covers the legacy handshake. Wire tests cover modern version errors and
+subscription correlation.
+
+## Known limitations
+
+- This milestone provides transport only. Upstream programs run with the
+  caller's permissions, and tool calls and results pass through without policy
+  enforcement, filtering, or redaction.
+- Frame limits apply to each input line. A partial line below the limit can
+  stall until the session deadline, and pending requests can accumulate until
+  their response, cancellation, or session close.
+- Correlated IDs use strings or numbers within JavaScript's safe integer range.
+  The wrapper accepts a single JSON-RPC message per line and ends the connection
+  with a diagnostic on malformed input. Upstream stderr is forwarded as raw
+  bytes, capped at 64 KiB per session.
+- Shutdown manages the direct subprocess. Any descendant processes are the
+  upstream's responsibility. Windows reports forced termination as an exit
+  status.

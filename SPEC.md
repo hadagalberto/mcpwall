@@ -13,11 +13,11 @@ It is a drop-in wrapper: `mcpwall wrap --policy policy.yaml -- npx some-mcp-serv
 
 ## Protocol
 
-- Target the current MCP specification revision (fetch it from https://modelcontextprotocol.io/specification and pin the revision string in code and docs). Support at least the two most recent revisions in version negotiation; reject unknown ones the way the spec says.
+- Target MCP [2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28) and [2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25), with both revisions pinned in code. The current revision puts version metadata in each request. The previous revision uses the `initialize` handshake. A transparent stdio wrapper relays discovery, handshake results, and version errors to let the endpoints select or reject the revision they implement.
 - Work at the JSON-RPC 2.0 message level (https://www.jsonrpc.org/specification). Unknown methods and notifications are forwarded untouched unless policy says otherwise, so new protocol features keep working.
-- Correctly proxy: initialize/initialized, ping, tools/list (with pagination cursors), tools/call, resources/*, prompts/*, completion, logging, notifications/progress, notifications/cancelled (cancellation must reach the server and the pending request must be cleaned up), `*/list_changed` notifications, sampling and elicitation requests that the *server* sends to the client (reverse direction), and request id handling for both directions without collisions.
+- Correctly proxy: initialize/initialized, ping, tools/list (with pagination cursors), tools/call, `resources/*`, `prompts/*`, completion, logging, notifications/progress, notifications/cancelled (cancellation must reach the server and the pending request must be cleaned up), `*/list_changed` notifications, sampling and elicitation requests that the _server_ sends to the client (reverse direction), and request id handling for both directions without collisions.
 - Transports:
-  - stdio: spawn the upstream server as a child process; newline-delimited JSON framing per spec; forward stderr to our stderr (bounded); propagate exit codes and signals; clean shutdown on stdin EOF.
+  - stdio: launch a single executable with literal arguments. Bound each UTF-8 frame on both inputs, defaulting to 16 MiB, and end the connection on malformed or oversized input so invalid frames never reach the other peer. Forward at most 64 KiB of upstream stderr per process. Close upstream stdin on client EOF, bound cleanup with termination escalation, and propagate upstream exit codes and POSIX signals. Use a configurable total subprocess lifetime (24 hours by default) so stalled sessions have a deadline.
   - Streamable HTTP: `mcpwall serve` exposes a Streamable HTTP endpoint and forwards to an upstream that is either stdio or Streamable HTTP. Handle `Mcp-Session-Id`, SSE responses, resumability headers, and Origin validation (DNS-rebinding protection) as the spec requires. Bind to 127.0.0.1 by default.
 - Use the official TypeScript SDK (`@modelcontextprotocol/sdk`) only in tests, as an independent real client and real server to prove interoperability.
 
@@ -50,6 +50,7 @@ On first sight, store a hash of each tool's name, description, input schema and 
 1. If the client declared the elicitation capability, ask through MCP elicitation.
 2. Else, if `--approve-cmd` is configured, run it with the call as JSON on stdin (timeout, bounded output); exit code 0 approves.
 3. Else deny, with a message saying approval was required.
+
 Approvals can be remembered for the session or persisted (`always` for this exact tool + argument pattern).
 
 ## Audit log
