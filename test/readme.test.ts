@@ -13,7 +13,7 @@ test("pins the documented MCP revisions", () => {
 test.each([
   ["README.md", 2],
   ["README.pt-BR.md", 2],
-  ["docs/policy.md", 3],
+  ["docs/policy.md", 4],
 ] as const)(
   "runs every shell example in %s from the repository root",
   (filename, count) => {
@@ -60,6 +60,8 @@ test.each([
         });
       } else if (args[1] === "test") {
         expect(JSON.parse(result.stdout)).toEqual({ action: "allow", rule: 1 });
+      } else if (args[1] === "pins") {
+        expect(JSON.parse(result.stdout)).toEqual([]);
       } else {
         expect(result.stdout).toBe("");
       }

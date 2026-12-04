@@ -92,23 +92,126 @@ to 4096 rate buckets and can recycle fully refilled buckets. If every bucket
 is occupied by a partially refilled tool, a new rate-limited tool receives
 the rate-limit error.
 
-| JSON-RPC code | Meaning                                   |
-| ------------- | ----------------------------------------- |
-| `-32010`      | Policy denied the call                    |
-| `-32011`      | Human approval is required                |
-| `-32012`      | Tool rate limit exceeded                  |
-| `-32013`      | Concurrent call limit exceeded            |
-| `-32602`      | Invalid or ambiguous tool call parameters |
-| `-32603`      | Invalid upstream tool list                |
+| JSON-RPC code | Meaning                                                    |
+| ------------- | ---------------------------------------------------------- |
+| `-32010`      | Policy denied the call                                     |
+| `-32011`      | Human approval is required                                 |
+| `-32012`      | Tool rate limit exceeded                                   |
+| `-32013`      | Concurrent call limit exceeded                             |
+| `-32014`      | Tool result exceeds its byte limit                         |
+| `-32015`      | Result or tool definition blocked by screening             |
+| `-32016`      | Tool discovery or pin check failed                         |
+| `-32602`      | Invalid or ambiguous tool call parameters                  |
+| `-32603`      | Upstream tool list or result could not be processed safely |
 
-The approval-required error implements the `ask` decision in this milestone.
-Interactive approvals and approval persistence are future work.
+Argument policy `ask` returns an approval-required error. Interactive
+approval for arguments is future work. Changed pins can be approved through
+the local CLI.
+
+## Result scanning
+
+Add `responses` to the policy to enable scanning for `tools/call` success
+and JSON-RPC error bodies. The [example policy](example-policy.yaml) enables
+secret redaction and injection flagging.
+
+- `maxResultBytes` limits the body to 1–16,777,216 UTF-8 bytes. The default
+  is 1,048,576 bytes. Both the received body and the redacted body must fit.
+- `redact.builtins` defaults to `true`. Add up to 32 custom
+  `redact.rules` with a unique `id`, RE2 `pattern` and optional `flags`
+  (`i`, `m`, `s`). IDs use up to 32 lowercase letters, digits or hyphens
+  and start with a letter. Built-in IDs are reserved. Patterns match
+  substrings and empty matches have no effect.
+- `injection` defaults to `off`. `flag` writes finding names to stderr
+  and forwards the response after redaction. `block` also rejects flagged
+  call responses and hides flagged tool definitions. A call in block mode
+  needs a screened definition from discovery in the current session.
+
+Rules scan decoded JSON strings and keys. This includes text content,
+structured results, embedded resource text and canonical Base64 resource
+blobs that decode to UTF-8. Matching spans become `[REDACTED:<rule>]`.
+Overlapping spans are combined and the earliest rule supplies the label.
+Built-ins run before custom rules. A body with duplicate keys after
+redaction is rejected, as is a body too deeply nested to inspect safely.
+
+| Rule              | Text matched                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `aws-access-key`  | `AKIA` or `ASIA` followed by 16 uppercase letters or digits                                                                                                        |
+| `aws-secret-key`  | A 40-character AWS secret in an `aws_secret_access_key` assignment or JSON field                                                                                   |
+| `github-token`    | Classic and fine-grained PAT prefixes and GitHub App or OAuth token prefixes                                                                                       |
+| `openai-key`      | `sk-` keys, including project, service account and admin variants                                                                                                  |
+| `anthropic-key`   | `sk-ant-` keys                                                                                                                                                     |
+| `slack-token`     | `xox…-` and `xapp-` tokens                                                                                                                                         |
+| `jwt`             | Compact three- or five-segment tokens with a typical Base64URL JSON header                                                                                         |
+| `pem-private-key` | Blocks delimited by PEM private-key headers and footers                                                                                                            |
+| `high-entropy`    | Common secret, token, API-key and password assignments or JSON fields whose values have at least 20 token characters and 3.5 bits of Shannon entropy per character |
+
+Injection screening applies to all strings in visible tool definitions,
+including descriptions inside schemas, and to the same tool response text
+that redaction sees. It looks for Unicode tags, selected zero-width
+characters, remote Markdown images (including reference syntax), role
+impersonation, and instruction override or disclosure phrases in English,
+Portuguese, Spanish and French. The
+[labelled synthetic corpus](../test/fixtures/injection-corpus.json) contains
+38 examples. It yields 85.0% precision and 94.4% recall (17 true positives,
+3 false positives and 1 false negative). The test reports these values and
+enforces floors of 80% precision and 90% recall on that corpus.
+
+## Tool pins
+
+Enable pinning with `wrap --pins <file>`. The parent directory must exist.
+A compatible file is created when the first eligible tool is listed. Use a
+separate file per upstream and authorization context. An optional top-level
+`pinning` setting chooses `warn`, `block` (default) or `ask`.
+
+The first policy-visible definition for a tool establishes its baseline. A
+SHA-256 fingerprint covers its complete JSON definition. Object member
+ordering and equivalent JSON spellings leave the fingerprint the same.
+Array order and value changes affect it. A changed definition is recorded
+as pending. Returning to the approved definition clears the pending
+change. `warn` logs the difference and allows the tool. `block` and `ask`
+hide the changed definition and reject calls until the new fingerprint is
+approved. `ask` returns the approval-required code.
+
+The client lists tools at the start of a wrapper session and after a
+`notifications/tools/list_changed` event. Previously observed definitions
+and in-flight list responses become stale after that event. Calls need a
+fresh observation, including calls to tools on later pages.
+
+```sh
+node dist/cli.js pins list .tmp/example-pins.json
+```
+
+`pins list <file>` returns a JSON array of tool names, approved hashes and
+pending hashes when present. After reviewing the upstream definition,
+`pins approve <file> <tool> <hash>` accepts the exact pending hash.
+`pins reset <file> [tool]` removes one baseline or all baselines. The next
+discovery establishes new ones. The file holds up to 4096 tools. Writes use
+a sidecar `.lock` file and replace the pin file atomically. An unavailable
+lock or invalid pin file causes the check to fail closed.
 
 ## Known limitations
 
 - Policy covers standard client-to-server `tools/list` and `tools/call`.
   Other MCP methods, extensions, and upstream data can disclose tool names or
-  expose similar operations. Results and diagnostics remain unfiltered.
+  expose similar operations. Standalone notifications, other methods'
+  results and upstream stderr can contain unfiltered data.
+- Redaction identifies known shapes. It can miss uncommon credentials,
+  secrets fragmented across multiple strings and alternate encodings. It
+  leaves image and audio payloads opaque, as well as embedded blobs that
+  fail canonical Base64 or UTF-8 decoding.
+  It performs no network lookups and does not fetch linked resources.
+  Redacting fields can change a result's application schema or a resource URI.
+- Injection screening is a heuristic. Quoted instructions, emoji and
+  plain remote images may be flagged. Unrecognized wording, split text,
+  escaped or encoded links, HTML, and renderer-specific syntax can evade
+  it. Flag mode still exposes the flagged text to the client.
+- Pinning trusts the first definition observed and the local pin file. It
+  measures advertised definitions and depends on rediscovery to detect
+  changes. A server can change behavior without updating its definition
+  or omit a list-change notice. The process does not generate list requests
+  or fetch additional pages on behalf of a client. A process crash during
+  a pin update can leave a lock file. Remove it only after verifying that
+  no process is using it.
 - Filesystem validation is a point-in-time check under the wrapper's own
   filesystem view. The original argument reaches the server, whose working
   directory, parsing and eventual file operation can differ. Concurrent file

@@ -31,6 +31,8 @@ node dist/cli.js check docs/example-policy.yaml
 ```
 
 Use `wrap --policy` para filtrar a lista de ferramentas, controlar chamadas
-e aplicar limites por sessão. O servidor é executado com as permissões do
-usuário. Consulte o [guia de políticas](docs/policy.md) para ver exemplos e
-limitações.
+e aplicar limites por sessão. A política de respostas pode ocultar segredos,
+sinalizar ou bloquear suspeitas de injeção de prompt e limitar o tamanho
+dos resultados. Use `wrap --pins` para detectar alterações nas definições
+das ferramentas. O servidor é executado com as permissões do usuário.
+Consulte o [guia de políticas](docs/policy.md) para ver exemplos e limitações.

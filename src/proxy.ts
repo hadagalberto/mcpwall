@@ -2,11 +2,13 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { PassThrough, type Readable, type Writable } from "node:stream";
 import { DEFAULT_FRAME_BYTES, readFrames } from "./framing.js";
+import type { PinStore } from "./pins.js";
 import type { Policy } from "./policy.js";
 import { Router, type Side } from "./router.js";
 
 export const DEFAULT_SESSION_MS = 24 * 60 * 60 * 1000;
 const STDERR_BYTES = 64 * 1024;
+const POLICY_DIAGNOSTIC_BYTES = 16 * 1024;
 type StopSignal = "SIGINT" | "SIGTERM";
 
 export interface ProxyIO {
@@ -27,6 +29,7 @@ interface Options {
   shutdownGraceMs?: number;
   interrupt?: AbortSignal;
   policy?: Policy;
+  pins?: PinStore;
 }
 
 export function write(
@@ -56,7 +59,6 @@ export async function runProxy(
   options: Options = {},
 ): Promise<ProxyExit> {
   const child = spawn(command, args, { stdio: "pipe", windowsHide: true });
-  const router = new Router(options.policy?.session());
   const stopWrites = new AbortController();
   const grace = options.shutdownGraceMs ?? 1000;
   let phaseTimer: NodeJS.Timeout | undefined;
@@ -81,6 +83,18 @@ export async function runProxy(
   function diagnostic(data: string | Buffer): void {
     if (!diagnostics.destroyed) diagnostics.write(data);
   }
+  let policyDiagnosticBytes = 0;
+  const router = new Router(
+    options.policy?.session(),
+    options.pins,
+    (message) => {
+      const line = `mcpwall: ${message}\n`;
+      const size = Buffer.byteLength(line);
+      if (policyDiagnosticBytes + size > POLICY_DIAGNOSTIC_BYTES) return;
+      policyDiagnosticBytes += size;
+      diagnostic(line);
+    },
+  );
 
   function kill(signal: NodeJS.Signals): void {
     if (child.exitCode === null && child.signalCode === null)

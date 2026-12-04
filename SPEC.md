@@ -59,10 +59,28 @@ filesystem boundary and the literal-host scope of URL rules.
 
 On first sight, store a hash of each tool's name, description, input schema and annotations in a local pin file. On later sessions or `list_changed`, any difference is reported; policy decides `warn | block | ask`. `mcpwall pins approve` accepts the new definition.
 
+Milestone 3 enables pins for stdio with `wrap --pins <file>`. One file
+represents one upstream and authorization context. The fingerprint covers the
+whole tool definition because fields such as titles, output schemas and
+extensions can also influence the model. Each session checks definitions
+when the client discovers them. A `list_changed` event invalidates discovery,
+including outstanding list replies, until the client lists again. Using the
+client's next list request preserves its authorization, protocol metadata and
+pagination. Approval names the exact pending fingerprint and never overrides
+argument policy or description screening. See the [pin file contract](docs/policy.md#tool-pins).
+
 ## Result scanning
 
 - Secret redaction with a documented rule set (AWS keys, GitHub tokens, OpenAI/Anthropic keys, Slack tokens, JWTs, PEM private keys, generic high-entropy assignments) plus user rules. Replacement is `[REDACTED:<rule>]`. Must handle text content, structured content and embedded resources.
 - Prompt-injection heuristics on tool results and tool descriptions (instructions addressed to the model, hidden Unicode tag characters and zero-width text, markdown image exfiltration URLs, “ignore previous instructions” families in several languages including Portuguese and Spanish). This is a heuristic: document precision/recall on a labelled synthetic corpus kept in the repo, and say plainly it is not a guarantee.
+
+The opt-in `responses` policy applies the byte limit before scanning and
+after redaction because placeholders can expand a response. It covers both
+success and error bodies correlated with client tool calls so an upstream
+cannot sidestep scanning by returning a tool error. Prompt injection
+diagnostics use stderr to keep flags out of the upstream-controlled result.
+In block mode, calls require a current, screened definition so guessing a
+hidden tool's name cannot bypass description scanning.
 
 ## Approval (`ask`)
 

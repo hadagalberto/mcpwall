@@ -40,13 +40,16 @@ node dist/cli.js check docs/example-policy.yaml
 ```
 
 Pass the file to `wrap --policy` to filter discovery, check tool calls and
-apply per-session limits. The [policy guide](docs/policy.md) shows how to
-dry-run a decision and describes the file format and error codes.
+apply per-session limits. Response policies can redact secrets, flag or
+block suspected prompt injection, and limit result size. Use `wrap --pins`
+to detect changes to advertised tool definitions. The
+[policy guide](docs/policy.md) covers configuration, pin approval and error
+codes.
 
 ## Known limitations
 
-- Policy enforcement requires `--policy`. Upstream programs run with the
-  caller's permissions. See the [policy limitations](docs/policy.md#known-limitations)
+- Argument rules and result scanning require `--policy`. Upstream programs
+  run with the caller's permissions. See the [policy limitations](docs/policy.md#known-limitations)
   for the scope of tool filtering, argument checks and approval decisions.
 - Frame limits apply to each input line. A partial line below the limit can
   stall until the session deadline, and pending requests can accumulate until

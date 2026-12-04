@@ -1,5 +1,7 @@
 import { performance } from "node:perf_hooks";
 import type { JsonObject } from "./jsonrpc.js";
+import type { PinMode } from "./pins.js";
+import type { ResponsePolicy } from "./responses.js";
 
 export type Action = "allow" | "deny" | "ask";
 export type NameMatcher = (name: string) => boolean;
@@ -77,6 +79,8 @@ export class Policy {
     private readonly rules: PolicyRule[],
     private readonly rateLimits: RateLimit[],
     private readonly maxConcurrent?: number,
+    readonly responses?: ResponsePolicy,
+    readonly pinning?: PinMode,
   ) {}
 
   describe(): object {
@@ -98,6 +102,13 @@ export class Policy {
       ...(this.maxConcurrent !== undefined && {
         maxConcurrent: this.maxConcurrent,
       }),
+      ...(this.responses && {
+        responses: {
+          maxResultBytes: this.responses.maxResultBytes,
+          injection: this.responses.injection,
+        },
+      }),
+      ...(this.pinning && { pinning: this.pinning }),
     };
   }
 
@@ -160,9 +171,19 @@ export class PolicySession {
     private readonly now: () => number,
   ) {}
 
-  admit(name: string, args: JsonObject): Admission {
+  admit(
+    name: string,
+    args: JsonObject,
+    guard?: () => PolicyError | undefined,
+  ): Admission {
     const result = this.policy.decide(name, args);
     if (result.action !== "allow") return result;
+    const rejection = guard?.();
+    if (rejection)
+      return {
+        action: rejection.code === -32011 ? "ask" : "deny",
+        ...rejection,
+      };
     if (this.maxConcurrent !== undefined && this.active >= this.maxConcurrent)
       return {
         action: "deny",

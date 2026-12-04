@@ -7,13 +7,13 @@ const whitespace = /[ \t\r\n]*/y;
 const stringSpecial = /["\\]/g;
 const primitive = /[^,}\] \t\r\n]+/y;
 
-function skipSpace(source: string, start: number): number {
+export function skipSpace(source: string, start: number): number {
   whitespace.lastIndex = start;
   whitespace.test(source);
   return whitespace.lastIndex;
 }
 
-function stringEnd(source: string, start: number): number {
+export function stringEnd(source: string, start: number): number {
   stringSpecial.lastIndex = start + 1;
   while (stringSpecial.exec(source)?.[0] === "\\") stringSpecial.lastIndex++;
   return stringSpecial.lastIndex;
@@ -77,11 +77,14 @@ export function rewrite(
   source: string,
   edits: { span: Span; value: string }[],
 ): string {
-  let result = source;
+  const parts: string[] = [];
+  let cursor = 0;
   for (const { span, value } of edits.sort(
-    (a, b) => b.span.start - a.span.start,
+    (a, b) => a.span.start - b.span.start,
   )) {
-    result = result.slice(0, span.start) + value + result.slice(span.end);
+    parts.push(source.slice(cursor, span.start), value);
+    cursor = span.end;
   }
-  return result;
+  parts.push(source.slice(cursor));
+  return parts.join("");
 }

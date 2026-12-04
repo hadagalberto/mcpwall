@@ -11,6 +11,31 @@
       "maxItems": 128,
       "items": { "$ref": "#/$defs/rule" }
     },
+    "pinning": { "enum": ["warn", "block", "ask"] },
+    "responses": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxResultBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777216
+        },
+        "injection": { "enum": ["off", "flag", "block"] },
+        "redact": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "builtins": { "type": "boolean" },
+            "rules": {
+              "type": "array",
+              "maxItems": 32,
+              "items": { "$ref": "#/$defs/redaction" }
+            }
+          }
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "additionalProperties": false,
@@ -27,6 +52,16 @@
     }
   },
   "$defs": {
+    "redaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pattern"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+        "pattern": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "flags": { "type": "string", "maxLength": 3, "pattern": "^[ims]*$" }
+      }
+    },
     "action": { "enum": ["allow", "deny", "ask"] },
     "tool": {
       "type": "string",

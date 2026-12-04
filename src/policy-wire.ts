@@ -1,7 +1,7 @@
 import { sameDecimal } from "./decimal.js";
 import { elements, members, type Span } from "./json-spans.js";
 import { isObject, type JsonObject } from "./jsonrpc.js";
-import { validName, type Policy } from "./policy.js";
+import { validName, type Policy, type PolicyError } from "./policy.js";
 
 function checkArguments(source: string, root: Span): void {
   const pending = [{ span: root, depth: 0 }];
@@ -66,22 +66,34 @@ export function filterTools(
   source: string,
   result: unknown,
   span: Span,
-): { span: Span; value: string } | undefined {
+  assess?: (tools: ReadonlyMap<string, Span>) => Set<string> | PolicyError,
+): { span: Span; value: string } | PolicyError | undefined {
   const toolsSpan = members(source, span.start).get("tools");
   if (!isObject(result) || !Array.isArray(result.tools) || !toolsSpan)
     throw new Error("Invalid tools/list result");
-  const kept: string[] = [];
+  const eligible: { name: string; entry: Span }[] = [];
+  const observations = new Map<string, Span>();
   let index = 0;
   for (const entry of elements(source, toolsSpan.start)) {
     const tool: unknown = result.tools[index++];
-    if (!isObject(tool) || !policy.visible(tool.name)) continue;
+    if (!isObject(tool) || !validName(tool.name) || !policy.visible(tool.name))
+      continue;
     try {
       members(source, entry.start); // A duplicate name can be interpreted differently by the client.
-    } catch {
+    } catch (error) {
+      if (assess) throw error;
       continue;
     }
-    kept.push(source.slice(entry.start, entry.end));
+    if (assess && observations.has(tool.name))
+      throw new Error("Duplicate upstream tool name");
+    observations.set(tool.name, entry);
+    eligible.push({ name: tool.name, entry });
   }
+  const blocked = assess?.(observations);
+  if (blocked && !(blocked instanceof Set)) return blocked;
+  const kept = eligible
+    .filter(({ name }) => !blocked?.has(name))
+    .map(({ entry }) => source.slice(entry.start, entry.end));
   return kept.length === index
     ? undefined
     : { span: toolsSpan, value: "[" + kept.join(",") + "]" };

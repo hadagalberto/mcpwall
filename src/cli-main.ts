@@ -1,7 +1,8 @@
 import { DEFAULT_FRAME_BYTES, MAX_FRAME_BYTES } from "./framing.js";
 import { members } from "./json-spans.js";
 import { isObject, parseMessage } from "./jsonrpc.js";
-import { readPolicy } from "./policy-load.js";
+import { PinStore } from "./pins.js";
+import { compilePolicy, readPolicy } from "./policy-load.js";
 import { toolCall } from "./policy-wire.js";
 import type { Policy } from "./policy.js";
 import {
@@ -13,7 +14,7 @@ import {
 } from "./proxy.js";
 
 const usage =
-  "Usage: mcpwall wrap [--policy <file>] -- <cmd> [args...] | check <file> | test <file> --call '<json>'";
+  "Usage: mcpwall wrap [--policy <file>] [--pins <file>] -- <cmd> [args...] | check <file> | test <file> --call '<json>' | pins list <file> | pins approve <file> <tool> <hash> | pins reset <file> [tool]";
 
 function readLimit(
   env: NodeJS.ProcessEnv,
@@ -61,7 +62,29 @@ export async function runCli(
   let command: string;
   let commandArgs: readonly string[];
   let policy: Policy | undefined;
+  let pins: PinStore | undefined;
   try {
+    if (verb === "pins") {
+      const [, action, filename, name, hash] = args;
+      if (
+        !filename ||
+        !(
+          (action === "list" && args.length === 3) ||
+          (action === "approve" && args.length === 5 && name && hash) ||
+          (action === "reset" &&
+            (args.length === 3 || (args.length === 4 && name)))
+        )
+      )
+        throw new Error(usage);
+      const store = new PinStore(filename);
+      if (action === "reset") store.reset(name);
+      else {
+        const result =
+          action === "list" ? store.list() : store.approve(name!, hash!);
+        await write(io.stdout, JSON.stringify(result) + "\n");
+      }
+      return { code: 0, signal: null };
+    }
     if (verb === "check" || verb === "test") {
       const [, filename, option, source] = args;
       if (
@@ -82,19 +105,33 @@ export async function runCli(
       await write(io.stdout, JSON.stringify(result) + "\n");
       return { code: 0, signal: null };
     }
-    const withPolicy = args[1] === "--policy";
-    const separator = withPolicy ? 3 : 1;
+    const separator = args.indexOf("--");
     const executable = args[separator + 1];
-    if (
-      verb !== "wrap" ||
-      args[separator] !== "--" ||
-      !executable ||
-      (withPolicy && !args[2])
-    )
-      throw new Error(usage);
+    if (verb !== "wrap" || separator < 1 || !executable) throw new Error(usage);
+    const options = new Map<string, string>();
+    for (let index = 1; index < separator; index += 2) {
+      const key = args[index]!;
+      const value = args[index + 1];
+      if (
+        (key !== "--policy" && key !== "--pins") ||
+        index + 1 >= separator ||
+        !value ||
+        options.has(key)
+      )
+        throw new Error(usage);
+      options.set(key, value);
+    }
     command = executable;
     commandArgs = args.slice(separator + 2);
-    if (withPolicy) policy = readPolicy(args[2]!);
+    const policyFile = options.get("--policy");
+    const pinFile = options.get("--pins");
+    if (policyFile) policy = readPolicy(policyFile);
+    if (policy?.pinning && !pinFile)
+      throw new Error("Pinning policy requires wrap --pins <file>");
+    if (pinFile) {
+      pins = new PinStore(pinFile);
+      policy ??= compilePolicy("default: allow");
+    }
     frameBytes = readLimit(
       env,
       "MCPWALL_MAX_FRAME_BYTES",
@@ -118,5 +155,6 @@ export async function runCli(
     sessionTimeoutMs,
     ...(interrupt && { interrupt }),
     ...(policy && { policy }),
+    ...(pins && { pins }),
   });
 }

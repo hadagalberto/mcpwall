@@ -14,7 +14,9 @@ import {
 } from "ajv/dist/2020.js";
 import { isMap, isScalar, LineCounter, parseAllDocuments, visit } from "yaml";
 import { decimalMultiple } from "./decimal.js";
+import type { InjectionMode } from "./injection.js";
 import { isObject } from "./jsonrpc.js";
+import type { PinMode } from "./pins.js";
 import {
   pathGlob,
   pathMatcher,
@@ -26,6 +28,8 @@ import {
   urlMatcher,
 } from "./policy-match.js";
 import { Policy, type Action, type ArgumentMatcher } from "./policy.js";
+import { builtinRules, Redactor } from "./redact.js";
+import type { ResponsePolicy } from "./responses.js";
 
 interface PolicyFile {
   default: Action;
@@ -43,6 +47,15 @@ interface PolicyFile {
     maxConcurrent?: number;
     rateLimits?: { tool: string; capacity: number; refillPerSecond: number }[];
   };
+  responses?: {
+    maxResultBytes?: number;
+    injection?: InjectionMode;
+    redact?: {
+      builtins?: boolean;
+      rules?: { id: string; pattern: string; flags?: string }[];
+    };
+  };
+  pinning?: PinMode;
 }
 
 const maxPolicyBytes = 256 * 1024;
@@ -270,7 +283,45 @@ function compileRules(
     tool,
     name: toolGlob(tool),
   }));
-  return new Policy(config.default, rules, rates, config.limits?.maxConcurrent);
+  return new Policy(
+    config.default,
+    rules,
+    rates,
+    config.limits?.maxConcurrent,
+    compileResponses(config.responses, located),
+    config.pinning,
+  );
+}
+
+function compileResponses(
+  config: PolicyFile["responses"],
+  located: LocatedError,
+): ResponsePolicy | undefined {
+  if (!config) return undefined;
+  const builtins = config.redact?.builtins ?? true;
+  const ids = new Set(builtinRules.map(({ id }) => id));
+  const rules = (config.redact?.rules ?? []).map(
+    ({ id, pattern, flags }, index) => {
+      const at: Location = ["responses", "redact", "rules", index];
+      if (ids.has(id))
+        throw located([...at, "id"], "Duplicate redaction rule ID");
+      ids.add(id);
+      return {
+        id,
+        regex: compileAt(
+          () => safeRegex(pattern, flags),
+          [...at, "pattern"],
+          "Invalid redaction regex",
+          located,
+        ),
+      };
+    },
+  );
+  return {
+    maxResultBytes: config.maxResultBytes ?? 1024 * 1024,
+    redactor: new Redactor(builtins, rules),
+    injection: config.injection ?? "off",
+  };
 }
 
 export function compilePolicy(

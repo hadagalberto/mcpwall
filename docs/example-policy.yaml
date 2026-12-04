@@ -20,3 +20,10 @@ limits:
     - tool: echo
       capacity: 3
       refillPerSecond: 1
+responses:
+  maxResultBytes: 1048576
+  injection: flag
+  redact:
+    rules:
+      - id: fixture-secret
+        pattern: "fixture-secret-[A-Z]{8}"

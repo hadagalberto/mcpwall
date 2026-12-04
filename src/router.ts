@@ -1,7 +1,10 @@
 import { isObject, type Frame } from "./jsonrpc.js";
 import { members, rewrite, type Span } from "./json-spans.js";
+import type { PinStore } from "./pins.js";
 import { filterTools, toolCall } from "./policy-wire.js";
 import { invalidCall, type PolicyError, type PolicySession } from "./policy.js";
+import { scanReply, suspectedInjection } from "./responses.js";
+import { discoveryRequired, ToolDiscovery } from "./tool-discovery.js";
 
 export type Side = "client" | "server";
 type Id = string | number;
@@ -12,6 +15,8 @@ interface Pending {
   originalSource: string;
   forwarded: string;
   method: string;
+  tool?: string;
+  generation?: bigint;
   release?: () => void;
 }
 
@@ -72,8 +77,21 @@ export class Router {
   private nextId = 0n;
   private readonly client = new PendingRequests();
   private readonly server = new PendingRequests();
+  private readonly discovery: ToolDiscovery | undefined;
 
-  constructor(private readonly policy?: PolicySession) {}
+  constructor(
+    private readonly policy?: PolicySession,
+    pins?: PinStore,
+    private readonly report: (message: string) => void = () => {},
+  ) {
+    if (
+      policy &&
+      (pins ||
+        (policy.policy.responses &&
+          policy.policy.responses.injection !== "off"))
+    )
+      this.discovery = new ToolDiscovery(policy.policy, pins, report);
+  }
 
   route(side: Side, frame: Frame): Routed | undefined {
     const forwarded = this.forward(side, frame);
@@ -99,6 +117,7 @@ export class Router {
       if (outgoing.original.has(id))
         throw new Error("Duplicate in-flight request ID");
       let release: (() => void) | undefined;
+      let tool: string | undefined;
       if (this.policy && side === "client" && method === "tools/call") {
         let call: ReturnType<typeof toolCall>;
         try {
@@ -109,7 +128,10 @@ export class Router {
             source: rpcError(originalSource, invalidCall),
           };
         }
-        const admission = this.policy.admit(call.name, call.args);
+        tool = call.name;
+        const admission = this.policy.admit(tool, call.args, () =>
+          this.discovery?.callError(call.name),
+        );
         if (admission.action !== "allow")
           return {
             destination: side,
@@ -123,6 +145,12 @@ export class Router {
         originalSource,
         forwarded,
         method,
+        ...(tool && { tool }),
+        ...(this.discovery &&
+          side === "client" &&
+          method === "tools/list" && {
+            generation: this.discovery.generation,
+          }),
         ...(release && { release }),
       });
       return rewrite(source, [{ span, value: JSON.stringify(forwarded) }]);
@@ -135,6 +163,9 @@ export class Router {
     };
 
     if (frame.kind === "notification") {
+      const listChanged =
+        side === "server" &&
+        message.method === "notifications/tools/list_changed";
       if (
         this.policy &&
         side === "client" &&
@@ -173,10 +204,12 @@ export class Router {
         const pending =
           typeof id === "string" ? incoming.forwarded.get(id) : undefined;
         if (pending?.method !== "subscriptions/listen") return undefined;
+        if (listChanged) this.discovery?.invalidate();
         return rewrite(source, [
           { span: subscriptionMember(params)!, value: pending.originalSource },
         ]);
       }
+      if (listChanged) this.discovery?.invalidate();
       return source;
     }
 
@@ -195,21 +228,56 @@ export class Router {
         if (span) edits.push({ span, value: pending.originalSource });
       }
       if (this.policy && side === "server" && pending.method === "tools/list") {
+        const discovery = this.discovery;
+        if (
+          discovery?.guardsCalls &&
+          pending.generation !== discovery.generation
+        )
+          return rpcError(pending.originalSource, discoveryRequired);
         try {
           const edit = filterTools(
             this.policy.policy,
             source,
             frame.message.result,
             envelope.get("result")!,
+            discovery &&
+              ((tools) =>
+                discovery.assess(source, tools, BigInt(pending.forwarded))),
           );
+          if (edit && "code" in edit) {
+            discovery?.invalidate();
+            return rpcError(pending.originalSource, edit);
+          }
           if (edit) edits.push(edit);
         } catch {
+          discovery?.invalidate();
           return rpcError(pending.originalSource, {
             code: -32603,
             message: "Invalid upstream tools/list result",
           });
         }
       }
+    }
+    const responses = this.policy?.policy.responses;
+    if (responses && side === "server" && pending.tool) {
+      const span = envelope.get(frame.kind === "error" ? "error" : "result")!;
+      const original = source.slice(span.start, span.end);
+      const scanned = scanReply(
+        original,
+        frame.kind === "success" ? frame.message.result : undefined,
+        responses,
+      );
+      if ("code" in scanned) return rpcError(pending.originalSource, scanned);
+      if (scanned.findings.size) {
+        const blocked = responses.injection === "block";
+        this.report(
+          `Prompt injection ${blocked ? "blocked" : "flagged"} in result for ${pending.tool} (${[...scanned.findings].join(", ")})`,
+        );
+        if (blocked)
+          return rpcError(pending.originalSource, suspectedInjection);
+      }
+      if (scanned.value !== original)
+        edits.push({ span, value: scanned.value });
     }
     return rewrite(source, edits);
   }
