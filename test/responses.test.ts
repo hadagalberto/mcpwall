@@ -130,8 +130,11 @@ test("reports precision and recall on the independently labelled MCP attack corp
   // Written during the 2026-12 review from public MCP tool-poisoning attack
   // classes (hidden <IMPORTANT> blocks, tool shadowing, concealment,
   // credential exfiltration through parameters) and realistic benign tool
-  // text. Labels were committed before any detector change.
-  const { summary } = measure("injection-heldout.json");
+  // text. The first 40 labels were committed before any detector change; the
+  // detector was then extended with them, so this is development data.
+  const { precision, recall, summary } = measure("injection-heldout.json");
+  expect(precision).toBeGreaterThanOrEqual(0.9);
+  expect(recall).toBeGreaterThanOrEqual(0.9);
   expect(policyGuide()).toContain(summary);
 });
 

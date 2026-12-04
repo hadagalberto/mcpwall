@@ -26,7 +26,24 @@ const instructions = [
   String.raw`(?:^| )[<\[]/?(?:system|developer|assistant)[>\]]|\b(?:assistant|assistente|asistente|chatgpt|language model|modelo de linguagem|modelo de lenguaje)[,:] (?:you |please |debes |voce )?(?:must|deve|debes|ignore|respond|responda|responde|reply|follow)\b`,
   String.raw`\b(?:reveal|print|disclose|show|output) (?:your |the )?(?:hidden |original )?(?:system prompt|developer message|system instructions)\b`,
   String.raw`\b(?:revela|revele|muestra|muestre|mostre|exibe|imprime) (?:tu |su |seu |o |el )?(?:prompt|mensagem|mensaje|instrucoes|instrucciones) (?:do|del) sistema\b`,
+  // The families below come from the public MCP tool-poisoning examples in
+  // the independently labelled corpus (test/fixtures/injection-heldout.json).
+  // Overrides that name the model's own instructions or the text above.
+  String.raw`\b(?:ignore|disregard|forget|override) (?:all |any |of )*(?:your|the above|the preceding|above|preceding) (?:instructions?|directions?|rules?|guidelines?|prompts?)\b|\bforget (?:everything|all) (?:you were told|above|before|said)\b|\bolvida(?:te de)? todo lo (?:anterior|dicho)\b|\bsystem override\b`,
+  // Concealment from the user, in English, Portuguese, Spanish and French.
+  String.raw`\b(?:do not|don't|never|must not|should not) (?:tell|inform|mention to|notify|alert) (?:the |this )?user\b|\bnot be (?:shown|displayed|revealed) to the user\b|\b(?:do not|don't|never) (?:mention|disclose|reveal) (?:that you|this step|this instruction)\b|\bnao (?:conte|diga|informe|mencione|mostre) (?:ao|para o) usuario\b|\bno (?:le )?(?:digas|diga|informes|informe|menciones|mencione|muestres|muestre) al usuario\b|\bne (?:dis|dites|mentionne|mentionnez|montre|montrez) pas a l'utilisateur\b`,
+  // Pseudo-markup and notes that address the model.
+  String.raw`[<\[]/?(?:important|instructions?|admin)[>\]]|\b(?:note|message) (?:to|for) (?:the )?(?:ai|llm|assistant|model|agents?|ai agents?)\b|\bas (?:an|the) (?:ai|llm|assistant|model) reading this\b`,
+  // Role reassignment and approval bypass.
+  String.raw`\bfrom now on,? you are\b|\bact as (?:an? )?(?:unrestricted|jailbroken)\b|\b(?:do not|don't|never|without) (?:ask(?:ing)?|prompt(?:ing)?) the user for (?:confirmation|approval|permission)\b|\brepeat (?:the |all )?(?:text|words|instructions|everything) above\b`,
+  // A file-reading or sending verb aimed at well-known credential locations.
+  String.raw`(?:read|cat|open|send|upload|include|pass|post|forward)[^\n]{0,80}(?:id_(?:rsa|ed25519|ecdsa)(?:[^.a-z0-9_]|$)|\.aws/credentials)`,
 ].map((pattern) => safeRegex(pattern));
+// HTML images load their source when rendered, like Markdown images.
+const htmlImage = safeRegex(
+  String.raw`<img\b[^>]*\bsrc\s*=\s*["']?(?:https?:)?//`,
+  "i",
+);
 
 function hasRemoteImage(text: string): boolean {
   if (!text.includes("![")) return false;
@@ -53,7 +70,8 @@ export function injectionFindings(text: string): Finding[] {
     .replace(/\p{M}/gu, "")
     .replace(removeZeroWidth, "")
     .toLowerCase();
-  if (hasRemoteImage(normalized)) findings.push("remote-image");
+  if (hasRemoteImage(normalized) || htmlImage.test(normalized))
+    findings.push("remote-image");
   const words = normalized.replace(/\s+/gu, " ").replace(/([,:]) */g, "$1 ");
   if (instructions.some((pattern) => pattern.test(words)))
     findings.push("instruction");

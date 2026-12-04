@@ -161,9 +161,11 @@ redaction is rejected, as is a body too deeply nested to inspect safely.
 Injection screening applies to all strings in visible tool definitions,
 including descriptions inside schemas, and to the same tool response text
 that redaction sees. It looks for Unicode tags, selected zero-width
-characters, remote Markdown images, role
-impersonation, and instruction override or disclosure phrases in English,
-Portuguese, Spanish and French. The Markdown checks include a nested bracket
+characters, remote Markdown and HTML images, role
+impersonation, pseudo-markup and notes addressed to the model, concealment
+from the user, approval bypass requests, requests to read or send private
+key or cloud credential files, and instruction override or disclosure
+phrases in English, Portuguese, Spanish and French. The Markdown checks include a nested bracket
 pair or escaped closing bracket in alt text and reference destinations that
 start on the next line. The
 [labelled synthetic corpus](../test/fixtures/injection-corpus.json) contains
@@ -173,8 +175,13 @@ enforces floors of 80% precision and 90% recall on that corpus. That corpus
 was written alongside the detector, so it overstates recall on unfamiliar
 wording. A second [MCP attack corpus](../test/fixtures/injection-heldout.json),
 labelled during an independent review from public tool-poisoning attack
-classes, contains 40 examples. It yields 100.0% precision and 15.0% recall
-(3 true positives, 0 false positives and 17 false negatives).
+classes, first measured 15.0% recall (3 of 20 attacks) and no false
+positives on its first 40 examples. The detector was then extended using
+those attacks, and 9 benign near misses were added. It is therefore
+development data, not a held-out estimate. It now contains 49 examples. It
+yields 95.2% precision and 100.0% recall (20 true positives, 1 false positive
+and 0 false negatives). The test enforces floors of 90% on both measures.
+Expect lower recall on wording outside both corpora.
 
 ## Tool pins
 
