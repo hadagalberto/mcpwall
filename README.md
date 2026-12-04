@@ -46,6 +46,11 @@ to detect changes to advertised tool definitions. The
 [policy guide](docs/policy.md) covers configuration, pin approval and error
 codes.
 
+Use [approvals and audit](docs/operations.md) for human approval of `ask`
+rules and verification of redacted, rotating audit logs. The
+[client guide](docs/clients.md) shows how to preview, apply and undo a
+configuration change for Claude Code, Claude Desktop, Cursor, VS Code or Codex.
+
 ## Known limitations
 
 - Argument rules and result scanning require `--policy`. Upstream programs

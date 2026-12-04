@@ -45,7 +45,9 @@ beforeEach(() => {
   temp = mkdtempSync(path.resolve(".tmp", "pins-"));
   filename = path.join(temp, "sample pins.json");
 });
-afterEach(() => rmSync(temp, { recursive: true, force: true }));
+afterEach(() =>
+  rmSync(temp, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 }),
+);
 
 function run(args: string[], input = "") {
   const result = spawnSync(process.execPath, [cli, ...args], {

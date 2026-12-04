@@ -36,3 +36,7 @@ sinalizar ou bloquear suspeitas de injeção de prompt e limitar o tamanho
 dos resultados. Use `wrap --pins` para detectar alterações nas definições
 das ferramentas. O servidor é executado com as permissões do usuário.
 Consulte o [guia de políticas](docs/policy.md) para ver exemplos e limitações.
+
+O [guia de aprovações e auditoria](docs/operations.md) explica como aprovar
+chamadas e verificar os registros. O [guia de clientes](docs/clients.md) mostra
+como visualizar, aplicar e desfazer mudanças na configuração.

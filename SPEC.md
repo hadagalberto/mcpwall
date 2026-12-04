@@ -41,9 +41,9 @@ Rules use first-match ordering, and discovery hides tools whose name-only
 rules preclude every allow or ask. A conditional allow remains discoverable
 so a client can submit arguments for evaluation. The runtime enforces MCP's
 recommended ASCII tool names to make wildcard decisions unambiguous.
-An `ask` decision reports approval required until the approval workflow is
-implemented. Rate and concurrency limits are scoped to a wrapper session,
-where request completion and cancellation are observable.
+Rate and concurrency limits are scoped to a wrapper session, where request
+completion and cancellation are observable. An `ask` decision follows the
+approval workflow below.
 
 Path checks use the host filesystem and compare canonical targets. An
 unresolvable path or ambiguous traversal is rejected because ancestry cannot
@@ -96,20 +96,37 @@ reference destination on the next line.
 3. Else deny, with a message saying approval was required.
 
 Approvals can be remembered for the session or persisted (`always` for this exact tool + argument pattern).
+Milestone 4 uses legacy form elicitation after a 2025-11-25 handshake and
+`input_required` for 2026-07-28, whose protocol replaces reverse requests
+with a retry. The retry state expires and is single-use. Approval grants
+are scoped to the configured upstream, policy and observed pin so a
+remembered call cannot authorize a different configuration. Pin change
+approval still requires explicit approval of the pending definition.
 
 ## Audit log
 
 Append-only JSONL. Every record has a monotonically increasing sequence, timestamp, direction, method, tool, decision, rule id, latency, and `prev_hash`/`hash` (SHA-256 chain over canonical JSON, RFC 8785 JCS). Arguments and results are stored redacted. `mcpwall audit verify` detects any modification, deletion or reordering and reports the first bad record. Log rotation keeps the chain across files.
+Milestone 4 uses one writer per audit file and a separate checkpoint because
+a chain alone cannot detect removal of its final records. All audit read
+commands verify the entire history against that checkpoint before reporting
+results. Verification against an adversary who can rewrite the entire
+history requires a trusted external copy of the checkpoint. See
+[approvals and audit](docs/operations.md) for retention and recovery limits.
 
 ## CLI
 
-- `mcpwall wrap [--policy] [--audit] [--pins] [--approve-cmd] -- <cmd> [args…]`
+- `mcpwall wrap [--policy <file>] [--audit <file>] [--pins <file>] [--approvals <file>] [--approve-cmd <exe>] [--approve-arg <arg>] -- <cmd> [args…]`
 - `mcpwall serve --upstream <cmd|url> [--port] [--host]`
 - `mcpwall check <policy.yaml>` — validate and explain the policy.
 - `mcpwall test <policy.yaml> --call '<json>'` — dry-run a decision.
 - `mcpwall audit verify|tail|stats <file>`
 - `mcpwall pins list|approve|reset`
 - `mcpwall install <client>` — rewrite the MCP config of Claude Code, Claude Desktop, Cursor, VS Code and Codex so each server runs through `mcpwall wrap`. Always `--dry-run` first by default, writes a backup, is idempotent and reversible (`mcpwall uninstall`). Config file locations must come from each client's official documentation (cite them).
+
+The [client installer](docs/clients.md) targets local stdio entries because
+`wrap` launches a process. Uninstall restores the backup when the config
+still matches the installation receipt, protecting intervening client edits
+from accidental overwrite.
 
 ## Quality bar
 

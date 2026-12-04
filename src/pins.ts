@@ -30,7 +30,11 @@ function isHash(value: unknown): value is string {
   );
 }
 
-export function toolFingerprint(source: string, entry: Span): string {
+export function toolFingerprint(
+  source: string,
+  entry: Span,
+  preserveNegativeZero = false,
+): string {
   let count = 0;
   function canonical(span: Span, depth: number): string {
     if (++count > 8192 || depth > 48)
@@ -72,7 +76,9 @@ export function toolFingerprint(source: string, entry: Span): string {
           throw new Error(
             "Tool definition number cannot be pinned without rounding",
           );
-        return JSON.stringify(value);
+        return preserveNegativeZero && Object.is(value, -0)
+          ? "-0"
+          : JSON.stringify(value);
       }
     }
   }

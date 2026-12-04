@@ -35,6 +35,10 @@ export const invalidCall = {
   code: -32602,
   message: "Invalid tools/call parameters",
 };
+export const humanApprovalRequired = {
+  code: -32011,
+  message: "Tool call requires human approval",
+};
 const rateExceeded = {
   action: "deny",
   code: -32012,
@@ -66,8 +70,7 @@ function decision(action: Action, rule?: number): Decision {
     case "ask":
       return {
         action,
-        code: -32011,
-        message: "Tool call requires human approval",
+        ...humanApprovalRequired,
         ...matched,
       };
   }
@@ -175,30 +178,42 @@ export class PolicySession {
     name: string,
     args: JsonObject,
     guard?: () => PolicyError | undefined,
+    approved = false,
   ): Admission {
     const result = this.policy.decide(name, args);
-    if (result.action !== "allow") return result;
+    if (result.action === "deny") return result;
     const rejection = guard?.();
     if (rejection)
       return {
         action: rejection.code === -32011 ? "ask" : "deny",
+        ...(result.rule !== undefined && { rule: result.rule }),
         ...rejection,
       };
+    if (result.action === "ask" && !approved) return result;
+    const allowed: Allow = {
+      action: "allow",
+      ...(result.rule !== undefined && { rule: result.rule }),
+    };
     if (this.maxConcurrent !== undefined && this.active >= this.maxConcurrent)
       return {
         action: "deny",
+        ...(result.rule !== undefined && { rule: result.rule }),
         code: -32013,
         message: "Concurrent tool call limit exceeded",
       };
 
     const limit = this.limits.find((rate) => rate.name(name));
-    if (limit && !this.take(name, limit)) return rateExceeded;
-    if (this.maxConcurrent === undefined) return result;
+    if (limit && !this.take(name, limit))
+      return {
+        ...rateExceeded,
+        ...(result.rule !== undefined && { rule: result.rule }),
+      };
+    if (this.maxConcurrent === undefined) return allowed;
 
     this.active++;
     let released = false;
     return {
-      ...result,
+      ...allowed,
       release: () => {
         if (released) return;
         released = true;

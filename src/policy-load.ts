@@ -411,6 +411,13 @@ export function compilePolicy(
 }
 
 export function readPolicy(filename: string): Policy {
+  return loadPolicy(filename).policy;
+}
+
+export function loadPolicy(filename: string): {
+  policy: Policy;
+  source: string;
+} {
   let source: string;
   try {
     const fd = openSync(
@@ -445,5 +452,5 @@ export function readPolicy(filename: string): Policy {
         (error instanceof Error ? error.message : "Could not read policy"),
     );
   }
-  return compilePolicy(source, filename);
+  return { policy: compilePolicy(source, filename), source };
 }

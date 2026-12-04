@@ -133,6 +133,10 @@ export class Redactor {
     this.rules = builtins ? [...builtinRules, ...rules] : rules;
   }
 
+  withBuiltins(): Redactor {
+    return this.builtins ? this : new Redactor(true, this.rules);
+  }
+
   redact(text: string, field?: string): string {
     const matches: Match[] = [];
     for (const [priority, rule] of this.rules.entries()) {

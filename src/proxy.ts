@@ -1,6 +1,9 @@
 import { spawn } from "node:child_process";
+import { setMaxListeners } from "node:events";
 import { constants } from "node:os";
 import { PassThrough, type Readable, type Writable } from "node:stream";
+import type { ApprovalSession } from "./approval.js";
+import type { AuditLog } from "./audit.js";
 import { DEFAULT_FRAME_BYTES, readFrames } from "./framing.js";
 import type { PinStore } from "./pins.js";
 import type { Policy } from "./policy.js";
@@ -9,6 +12,7 @@ import { Router, type Side } from "./router.js";
 export const DEFAULT_SESSION_MS = 24 * 60 * 60 * 1000;
 const STDERR_BYTES = 64 * 1024;
 const POLICY_DIAGNOSTIC_BYTES = 16 * 1024;
+const MAX_APPROVAL_WRITES = 32;
 type StopSignal = "SIGINT" | "SIGTERM";
 
 export interface ProxyIO {
@@ -30,6 +34,8 @@ interface Options {
   interrupt?: AbortSignal;
   policy?: Policy;
   pins?: PinStore;
+  approval?: ApprovalSession;
+  audit?: AuditLog;
 }
 
 export function write(
@@ -60,6 +66,8 @@ export async function runProxy(
 ): Promise<ProxyExit> {
   const child = spawn(command, args, { stdio: "pipe", windowsHide: true });
   const stopWrites = new AbortController();
+  // Each pending approval can emit one write independently of the two relays.
+  setMaxListeners(MAX_APPROVAL_WRITES + 2, stopWrites.signal);
   const grace = options.shutdownGraceMs ?? 1000;
   let phaseTimer: NodeJS.Timeout | undefined;
   let stopping = false;
@@ -84,6 +92,7 @@ export async function runProxy(
     if (!diagnostics.destroyed) diagnostics.write(data);
   }
   let policyDiagnosticBytes = 0;
+  const approvalWrites = new Set<Promise<boolean>>();
   const router = new Router(
     options.policy?.session(),
     options.pins,
@@ -93,6 +102,21 @@ export async function runProxy(
       if (policyDiagnosticBytes + size > POLICY_DIAGNOSTIC_BYTES) return;
       policyDiagnosticBytes += size;
       diagnostic(line);
+    },
+    {
+      ...(options.approval && { approval: options.approval }),
+      ...(options.audit && { audit: options.audit }),
+      emit: (routed) => {
+        if (stopping) return;
+        if (approvalWrites.size >= MAX_APPROVAL_WRITES) {
+          fail("Too many queued approval messages");
+          return;
+        }
+        const pending = relayWrite(routed);
+        approvalWrites.add(pending);
+        void pending.finally(() => approvalWrites.delete(pending));
+      },
+      fail: () => fail("Could not finish tool approval"),
     },
   );
 
@@ -108,6 +132,7 @@ export async function runProxy(
   function shutdown(): void {
     if (stopping) return;
     stopping = true;
+    router.close();
     io.stdin.destroy();
     if (!child.stdin.destroyed) child.stdin.end();
     phaseTimer = setTimeout(() => {
@@ -170,6 +195,21 @@ export async function runProxy(
   options.interrupt?.addEventListener("abort", onInterrupt, { once: true });
   if (options.interrupt?.aborted) onInterrupt();
 
+  async function relayWrite(
+    routed: NonNullable<ReturnType<Router["route"]>>,
+  ): Promise<boolean> {
+    try {
+      const destination =
+        routed.destination === "client" ? io.stdout : child.stdin;
+      await write(destination, routed.source + "\n", stopWrites.signal);
+      return true;
+    } catch {
+      if (routed.destination === "client" && !forced)
+        fail("Could not write client stdout");
+      return false;
+    }
+  }
+
   async function relay(side: Side, source: Readable): Promise<void> {
     const frameBytes = options.frameBytes ?? DEFAULT_FRAME_BYTES;
     try {
@@ -179,21 +219,11 @@ export async function runProxy(
       )) {
         if (failed || (stopping && side === "client")) return;
         const forwarded = router.route(side, frame);
-        if (forwarded) {
-          try {
-            const destination =
-              forwarded.destination === "client" ? io.stdout : child.stdin;
-            await write(
-              destination,
-              forwarded.source + "\n",
-              stopWrites.signal,
-            );
-          } catch {
-            if (forwarded.destination === "client" && !forced)
-              fail("Could not write client stdout");
-            return;
-          }
-        }
+        if (forwarded && !(await relayWrite(forwarded))) return;
+      }
+      if (side === "client" && !stopping) {
+        await router.finishInput();
+        await Promise.all(approvalWrites);
       }
     } catch (error) {
       if (side === "server" || !stopping) {

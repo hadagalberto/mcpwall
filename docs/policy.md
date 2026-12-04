@@ -104,9 +104,8 @@ the rate-limit error.
 | `-32602`      | Invalid or ambiguous tool call parameters                  |
 | `-32603`      | Upstream tool list or result could not be processed safely |
 
-Argument policy `ask` returns an approval-required error. Interactive
-approval for arguments is future work. Changed pins can be approved through
-the local CLI.
+Argument policy `ask` uses the [approval workflow](operations.md#approving-calls).
+Changed pins require approval of the pending fingerprint through the local CLI.
 
 ## Result scanning
 

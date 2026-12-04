@@ -1,8 +1,13 @@
+import path from "node:path";
+import { ApprovalSession, defaultApprovalTimeout } from "./approval.js";
+import { AuditLog, defaultAuditBytes, readAudit } from "./audit.js";
+import { configureClient } from "./client-install.js";
 import { DEFAULT_FRAME_BYTES, MAX_FRAME_BYTES } from "./framing.js";
+import { canonicalJson, sha256 } from "./jcs.js";
 import { members } from "./json-spans.js";
 import { isObject, parseMessage } from "./jsonrpc.js";
 import { PinStore } from "./pins.js";
-import { compilePolicy, readPolicy } from "./policy-load.js";
+import { compilePolicy, loadPolicy, readPolicy } from "./policy-load.js";
 import { toolCall } from "./policy-wire.js";
 import type { Policy } from "./policy.js";
 import {
@@ -14,7 +19,7 @@ import {
 } from "./proxy.js";
 
 const usage =
-  "Usage: mcpwall wrap [--policy <file>] [--pins <file>] -- <cmd> [args...] | check <file> | test <file> --call '<json>' | pins list <file> | pins approve <file> <tool> <hash> | pins reset <file> [tool]";
+  "Usage: mcpwall wrap [--policy <file>] [--pins <file>] [--audit <file>] [--approvals <file>] [--approve-cmd <exe>] [--approve-arg <arg>] -- <cmd> [args...] | check <file> | test <file> --call '<json>' | pins list <file> | pins approve <file> <tool> <hash> | pins reset <file> [tool] | audit verify|tail|stats <file> | install|uninstall <client> [--config <file>] [--apply]";
 
 function readLimit(
   env: NodeJS.ProcessEnv,
@@ -63,7 +68,47 @@ export async function runCli(
   let commandArgs: readonly string[];
   let policy: Policy | undefined;
   let pins: PinStore | undefined;
+  let approval: ApprovalSession | undefined;
+  let audit: AuditLog | undefined;
   try {
+    if (verb === "install" || verb === "uninstall") {
+      const result = configureClient(verb, args.slice(1), env);
+      await write(io.stdout, JSON.stringify(result) + "\n");
+      return { code: 0, signal: null };
+    }
+    if (verb === "audit") {
+      const [, action, filename, option, count] = args;
+      if (
+        !filename ||
+        (action !== "verify" && action !== "tail" && action !== "stats") ||
+        (args.length !== 3 &&
+          !(
+            action === "tail" &&
+            args.length === 5 &&
+            option === "--lines" &&
+            count
+          ))
+      )
+        throw new Error(usage);
+      const limit =
+        action === "tail"
+          ? readLimit({ "--lines": count }, "--lines", 20, 100)
+          : 0;
+      const result = readAudit(filename, limit);
+      if (action === "tail") {
+        for (const line of result.tail) await write(io.stdout, line + "\n");
+      } else {
+        await write(
+          io.stdout,
+          JSON.stringify({
+            records: result.records,
+            hash: result.hash,
+            ...(action === "stats" && { decisions: result.decisions }),
+          }) + "\n",
+        );
+      }
+      return { code: 0, signal: null };
+    }
     if (verb === "pins") {
       const [, action, filename, name, hash] = args;
       if (
@@ -109,11 +154,22 @@ export async function runCli(
     const executable = args[separator + 1];
     if (verb !== "wrap" || separator < 1 || !executable) throw new Error(usage);
     const options = new Map<string, string>();
+    const approvalArgs: string[] = [];
     for (let index = 1; index < separator; index += 2) {
       const key = args[index]!;
       const value = args[index + 1];
+      if (key === "--approve-arg" && index + 1 < separator) {
+        approvalArgs.push(value!);
+        continue;
+      }
       if (
-        (key !== "--policy" && key !== "--pins") ||
+        ![
+          "--policy",
+          "--pins",
+          "--audit",
+          "--approve-cmd",
+          "--approvals",
+        ].includes(key) ||
         index + 1 >= separator ||
         !value ||
         options.has(key)
@@ -125,7 +181,12 @@ export async function runCli(
     commandArgs = args.slice(separator + 2);
     const policyFile = options.get("--policy");
     const pinFile = options.get("--pins");
-    if (policyFile) policy = readPolicy(policyFile);
+    const approvalFile = options.get("--approvals");
+    const approvalCommand = options.get("--approve-cmd");
+    if (approvalArgs.length && !approvalCommand)
+      throw new Error("--approve-arg requires --approve-cmd");
+    const loaded = policyFile ? loadPolicy(policyFile) : undefined;
+    policy = loaded?.policy;
     if (policy?.pinning && !pinFile)
       throw new Error("Pinning policy requires wrap --pins <file>");
     if (pinFile) {
@@ -144,17 +205,58 @@ export async function runCli(
       DEFAULT_SESSION_MS,
       2_147_483_647,
     );
+    if (policy) {
+      approval = new ApprovalSession({
+        scope: sha256(
+          canonicalJson([
+            process.cwd(),
+            command,
+            commandArgs,
+            loaded?.source ?? null,
+            pinFile ? path.resolve(pinFile) : null,
+          ]),
+        ),
+        ...(approvalCommand && {
+          command: approvalCommand,
+          args: approvalArgs,
+        }),
+        ...(approvalFile && { filename: path.resolve(approvalFile) }),
+        timeoutMs: readLimit(
+          env,
+          "MCPWALL_APPROVAL_TIMEOUT_MS",
+          defaultApprovalTimeout,
+          2_147_483_647,
+        ),
+      });
+    }
+    const auditFile = options.get("--audit");
+    if (auditFile)
+      audit = new AuditLog(
+        path.resolve(auditFile),
+        readLimit(
+          env,
+          "MCPWALL_AUDIT_ROTATE_BYTES",
+          defaultAuditBytes,
+          2_147_483_647,
+        ),
+      );
   } catch (error) {
     const message =
       error instanceof Error ? error.message : "Invalid invocation";
     await write(io.stderr, `mcpwall: ${message}\n`);
     return { code: 2, signal: null };
   }
-  return runProxy(command, commandArgs, io, {
-    frameBytes,
-    sessionTimeoutMs,
-    ...(interrupt && { interrupt }),
-    ...(policy && { policy }),
-    ...(pins && { pins }),
-  });
+  try {
+    return await runProxy(command, commandArgs, io, {
+      frameBytes,
+      sessionTimeoutMs,
+      ...(interrupt && { interrupt }),
+      ...(policy && { policy }),
+      ...(pins && { pins }),
+      ...(approval && { approval }),
+      ...(audit && { audit }),
+    });
+  } finally {
+    audit?.close();
+  }
 }

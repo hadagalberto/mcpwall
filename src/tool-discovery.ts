@@ -45,6 +45,10 @@ export class ToolDiscovery {
     this.observed.clear();
   }
 
+  fingerprint(name: string): string | undefined {
+    return this.observed.get(name)?.hash;
+  }
+
   callError(name: string): PolicyError | undefined {
     if (!this.guardsCalls) return;
     const tool = this.observed.get(name);
