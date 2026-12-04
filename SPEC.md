@@ -145,6 +145,11 @@ from accidental overwrite.
 - Docs: README (en) + README.pt-BR.md, `docs/policy.md`, `docs/threat-model.md` (what is and is not protected; the wall cannot stop a malicious server from doing harm outside MCP), `docs/clients.md`, CHANGELOG.
 - Install from git/source documented. Nothing is published. A release workflow may exist but only `workflow_dispatch` with a dry run by default.
 
+Source installs and CI use `npm ci --ignore-scripts`. The locked dependencies
+need no install hooks, including the macOS-only `fsevents` dependency, which
+ships a native binary. The flag avoids npm's warning about the unreviewed
+`fsevents` install hook and retains platform-specific optional packages.
+
 Milestone 6 exercises the policy, approval, pin, scanning and audit pipeline
 with independent SDK endpoints on all three transport routes. The
 [threat model](docs/threat-model.md) records the scope of those protections.

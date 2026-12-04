@@ -14,9 +14,11 @@ With Git and Node.js 22 or later, clone the repository and build the CLI.
 ```sh
 git clone https://github.com/hadagalberto/mcpwall.git
 cd mcpwall
-npm ci
+npm ci --ignore-scripts
 npm run build
 ```
+
+The locked dependencies need no install hooks for the build or tests.
 
 Start the wrapper with the repository's synthetic MCP server.
 

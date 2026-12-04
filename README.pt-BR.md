@@ -15,9 +15,12 @@ Com Git e Node.js 22 ou superior, clone o repositório e compile a CLI.
 ```sh
 git clone https://github.com/hadagalberto/mcpwall.git
 cd mcpwall
-npm ci
+npm ci --ignore-scripts
 npm run build
 ```
+
+As dependências do lockfile dispensam scripts de instalação na compilação e
+nos testes.
 
 Inicie o proxy com o servidor MCP sintético do projeto.
 

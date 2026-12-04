@@ -28,10 +28,12 @@ function shellExamples(filename: string) {
 test("both READMEs install and build from a git clone", () => {
   const blocks = readmes.map((filename) => shellExamples(filename)[0]);
   const remote = "https://github.com/hadagalberto/mcpwall.git";
+  // npm ci --ignore-scripts skips install hooks while retaining optional
+  // platform packages: https://docs.npmjs.com/cli/v11/commands/npm-ci/#ignore-scripts
   const commands = [
     `git clone ${remote}`,
     "cd mcpwall",
-    "npm ci",
+    "npm ci --ignore-scripts",
     "npm run build",
   ];
   for (const block of blocks) expect(block?.split("\n")).toEqual(commands);
@@ -91,7 +93,7 @@ test("both READMEs install and build from a git clone", () => {
       });
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toBe("");
+      expect(result.stderr, line).toBe("");
     }
     const result = spawnSync(
       process.execPath,

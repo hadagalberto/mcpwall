@@ -1,5 +1,10 @@
 import process from "node:process";
 
+function finishWithFrame() {
+  process.stdout.write('{"jsonrpc":"2.0","method":"fixture/closed"}\n');
+  process.exitCode = 23;
+}
+
 switch (process.argv[2]) {
   case "arguments":
     process.stdout.write(
@@ -16,10 +21,10 @@ switch (process.argv[2]) {
     break;
   case "eof":
     process.stdin.resume();
-    process.stdin.on("end", () => {
-      process.stdout.write('{"jsonrpc":"2.0","method":"fixture/closed"}\n');
-      process.exitCode = 23;
-    });
+    process.stdin.on("end", finishWithFrame);
+    break;
+  case "final-frame":
+    finishWithFrame();
     break;
   case "stderr":
     process.stderr.write(Buffer.alloc(256 * 1024, 0x61));

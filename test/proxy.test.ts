@@ -156,7 +156,7 @@ test("times out a subprocess even while client stdin stays open", async () => {
 });
 
 test("finishes shutdown when the client stops reading the upstream's final frame", async () => {
-  const { io, stdin, err } = streams();
+  const { io, err } = streams();
   let finalFrame = "";
   const stalledOutput = new Writable({
     write(chunk: Buffer) {
@@ -164,16 +164,17 @@ test("finishes shutdown when the client stops reading the upstream's final frame
     },
   });
   try {
+    // The fixture writes one frame and exits with code 23. Keep client stdin
+    // open so the shutdown grace starts at upstream exit, after startup.
     const done = runProxy(
       process.execPath,
-      [fixture, "eof"],
+      [fixture, "final-frame"],
       { ...io, stdout: stalledOutput },
       {
         sessionTimeoutMs: 5000,
         shutdownGraceMs: 250,
       },
     );
-    stdin.end();
     await expect(done).resolves.toEqual({
       code: 23,
       signal: null,
