@@ -642,6 +642,45 @@ test("checks real path spelling and applies platform case rules to denied globs"
   }
 });
 
+test("denied globs match canonically equivalent Unicode spellings", () => {
+  // Unicode UAX #15: "é" (U+00E9, NFC) and "e" + U+0301 (NFD) are canonically
+  // equivalent. macOS file APIs commonly produce NFD names, and NTFS and ext4
+  // store either spelling verbatim, so the realpath spelling can differ from
+  // the policy author's. A deny glob must not depend on that choice.
+  const nfc = "café";
+  const nfd = "café";
+  const dir = path.join(safe, nfd);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "notes.txt"), "");
+  const policy = (glob: string) =>
+    compile({
+      default: "deny",
+      rules: [
+        {
+          tool: "read",
+          action: "allow",
+          arguments: {
+            paths: [
+              { pointer: "/file", allowRoots: [safe], denyGlobs: [glob] },
+            ],
+          },
+        },
+      ],
+    });
+  for (const glob of [nfc + "/**", nfd + "/**", "**/" + nfc + "/*.txt"])
+    for (const spelling of [nfc, nfd]) {
+      const file = path.join(safe, spelling, "notes.txt");
+      const decision = policy(glob).decide("read", { file });
+      // Where the volume treats the NFC spelling as a different, missing
+      // directory, the path fails resolution and is denied anyway.
+      expect(decision.action, glob + " " + spelling).toBe("deny");
+    }
+  expect(
+    policy("other/**").decide("read", { file: path.join(dir, "notes.txt") })
+      .action,
+  ).toBe("allow");
+});
+
 test("fails closed on paths the filesystem cannot resolve, even under default allow", () => {
   const policy = compile({
     default: "allow",

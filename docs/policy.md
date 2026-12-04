@@ -68,7 +68,8 @@ more characters, `?` matches one and the rest of the characters are literal.
   names are rejected. A UNC argument must use a configured share. Denied globs
   are slash-separated and evaluated relative to each containing root. `*` and
   `?` stay within a component, and a whole-component `**` spans directories.
-  Denied globs are case-insensitive on Windows and macOS. If the canonical
+  Denied globs are case-insensitive on Windows and macOS and compare
+  canonically equivalent Unicode spellings (NFC and NFD) alike. If the canonical
   spelling differs from the root in case, the filesystem must confirm the
   directory identity before the path is considered inside the root.
 - Each `arguments.urls` entry has a `pointer`, `schemes` and `hosts`. Schemes

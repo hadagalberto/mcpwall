@@ -24,7 +24,9 @@ export function toolGlob(pattern: string): NameMatcher {
 }
 
 export function pathGlob(pattern: string): NameMatcher {
-  const parts = pattern.split("/");
+  // Compare canonically equivalent Unicode spellings alike (UAX #15): the
+  // on-disk name may use NFD while the policy uses NFC, or the reverse.
+  const parts = pattern.normalize("NFC").split("/");
   let regex = "";
   for (const [index, part] of parts.entries()) {
     if (
@@ -51,7 +53,7 @@ export function pathGlob(pattern: string): NameMatcher {
     regex,
     RE2JS.DOTALL | (foldPathCase ? RE2JS.CASE_INSENSITIVE : 0),
   );
-  return (value) => glob.testExact(value);
+  return (value) => glob.testExact(value.normalize("NFC"));
 }
 
 function stringAt(
