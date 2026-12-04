@@ -127,13 +127,95 @@ export function pathMatcher(
 }
 
 export function urlHost(host: string): string {
-  if (!/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])$/i.test(host))
+  if (host === "*") return host;
+  const wildcard = host.startsWith("*.");
+  const name = wildcard ? host.slice(2) : host;
+  if (
+    !/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])$/i.test(name) ||
+    (wildcard && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/i.test(name))
+  )
     throw new Error(
-      "URL host must be a DNS name, IPv4 address, or bracketed IPv6 address",
+      "URL host must be *, *.<DNS name>, a DNS name, IPv4 address, or bracketed IPv6 address",
     );
-  const normalized = new URL("http://" + host).hostname;
-  if (!normalized) throw new Error("Invalid URL host");
-  return normalized;
+  const normalized = new URL("http://" + name).hostname;
+  if (!normalized || (wildcard && normalized !== name.toLowerCase()))
+    throw new Error("Invalid URL host");
+  return wildcard ? "*." + normalized : normalized;
+}
+
+function ipv4Number(host: string): number | undefined {
+  const parts = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(host);
+  if (!parts) return undefined;
+  return parts.slice(1).reduce((value, part) => value * 256 + Number(part), 0);
+}
+
+function inIpv4Range(value: number, base: string, bits: number): boolean {
+  const size = 2 ** (32 - bits);
+  return Math.floor(value / size) === Math.floor(ipv4Number(base)! / size);
+}
+
+function privateIpv4(value: number): boolean {
+  return (
+    inIpv4Range(value, "0.0.0.0", 8) || // RFC 1122 "this network"
+    inIpv4Range(value, "10.0.0.0", 8) || // RFC 1918
+    inIpv4Range(value, "100.64.0.0", 10) || // RFC 6598 shared address space
+    inIpv4Range(value, "127.0.0.0", 8) || // RFC 1122 loopback
+    inIpv4Range(value, "169.254.0.0", 16) || // RFC 3927 link-local
+    inIpv4Range(value, "172.16.0.0", 12) || // RFC 1918
+    inIpv4Range(value, "192.168.0.0", 16) || // RFC 1918
+    inIpv4Range(value, "224.0.0.0", 4) || // RFC 5771 multicast
+    inIpv4Range(value, "240.0.0.0", 4) // RFC 1112 reserved, with broadcast
+  );
+}
+
+function ipv6Groups(host: string): number[] | undefined {
+  // WHATWG serializes IPv6 hosts in compressed hexadecimal form.
+  const body = /^\[([0-9a-f:]+)\]$/.exec(host)?.[1];
+  if (!body) return undefined;
+  const [head = "", tail] = body.split("::");
+  const parse = (part: string) =>
+    part ? part.split(":").map((group) => parseInt(group, 16)) : [];
+  const left = parse(head);
+  const right = tail === undefined ? [] : parse(tail);
+  const zeros = Array<number>(8 - left.length - right.length).fill(0);
+  return [...left, ...zeros, ...right];
+}
+
+/** Literal hosts that name this machine or a non-public network. */
+export function privateHost(hostname: string): boolean {
+  const name = hostname.replace(/\.$/, "");
+  // RFC 6761 §6.3 reserves localhost and its subdomains.
+  if (name === "localhost" || name.endsWith(".localhost")) return true;
+  const v4 = ipv4Number(name);
+  if (v4 !== undefined) return privateIpv4(v4);
+  const groups = ipv6Groups(name);
+  if (!groups) return false;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+  const embedded = (high: number, low: number) => high * 65536 + low;
+  const zeroPrefix = g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
+  // RFC 4291 §2.5.2-2.5.5: unspecified, loopback, IPv4-compatible and
+  // IPv4-mapped addresses. Only ::1 is loopback among the others.
+  if (g0 === 0 && zeroPrefix && (g5 === 0 || g5 === 0xffff))
+    return g5 === 0 && g6 === 0 ? g7 <= 1 : privateIpv4(embedded(g6, g7));
+  // RFC 6052 NAT64 well-known prefix 64:ff9b::/96.
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0)
+    return g5 === 0 && privateIpv4(embedded(g6, g7));
+  if (g0 === 0x2002) return privateIpv4(embedded(g1, g2)); // RFC 3056 6to4
+  return (
+    (g0 & 0xfe00) === 0xfc00 || // RFC 4193 unique local
+    (g0 & 0xffc0) === 0xfe80 || // RFC 4291 §2.5.6 link-local
+    (g0 & 0xffc0) === 0xfec0 || // RFC 3879 deprecated site-local
+    (g0 & 0xff00) === 0xff00 // RFC 4291 §2.7 multicast
+  );
 }
 
 export function urlMatcher(
@@ -143,6 +225,18 @@ export function urlMatcher(
 ): ArgumentMatcher {
   const allowedSchemes = new Set(schemes);
   const allowedHosts = new Set(hosts);
+  const anyHost = allowedHosts.has("*");
+  const suffixes = hosts
+    .filter((host) => host.startsWith("*."))
+    .map((host) => host.slice(1));
+  const permitted = (hostname: string) => {
+    if (allowedHosts.has(hostname)) return true;
+    // Wildcards never cover a literal private, loopback or link-local host.
+    // No DNS lookup is made: a public name can still resolve privately.
+    if (privateHost(hostname)) return false;
+    const name = hostname.replace(/\.$/, "");
+    return anyHost || suffixes.some((suffix) => name.endsWith(suffix));
+  };
   return stringAt(pointer, (value) => {
     if (
       value.length > 8192 ||
@@ -155,8 +249,7 @@ export function urlMatcher(
     if (!URL.canParse(value)) return false;
     const url = new URL(value);
     return (
-      allowedSchemes.has(url.protocol.slice(0, -1)) &&
-      allowedHosts.has(url.hostname)
+      allowedSchemes.has(url.protocol.slice(0, -1)) && permitted(url.hostname)
     );
   });
 }

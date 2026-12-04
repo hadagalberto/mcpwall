@@ -73,9 +73,14 @@ more characters, `?` matches one and the rest of the characters are literal.
   directory identity before the path is considered inside the root.
 - Each `arguments.urls` entry has a `pointer`, `schemes` and `hosts`. Schemes
   are drawn from `http`, `https`, `ws`, `wss` and `ftp`. Host entries are exact
-  DNS names (ASCII or punycode), IPv4 addresses or bracketed IPv6 addresses.
+  DNS names (ASCII or punycode), IPv4 addresses, bracketed IPv6 addresses,
+  `*.<DNS name>` for any subdomain of that name, or `*` for any host.
   Matching compares the parsed URL's canonical host and scheme. Credentials
   and backslashes are rejected. The match allows any port and URL path.
+  Wildcards never match a literal private, loopback, link-local, shared,
+  multicast or reserved address, including decimal, hexadecimal, octal,
+  IPv4-mapped, IPv4-compatible, NAT64 and 6to4 spellings, nor `localhost`
+  and its subdomains. List such a host exactly to permit it.
 
 The `pointer` fields use JSON Pointer, including escape sequences `~1` for
 slash and `~0` for tilde. Missing or non-string values fail those predicates.

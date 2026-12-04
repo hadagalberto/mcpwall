@@ -411,6 +411,140 @@ test("checks parsed URL scheme and host without prefix matches or userinfo", () 
   ).toThrow(/host/i);
 });
 
+const urlPolicy = (hosts: string[]) =>
+  compile({
+    default: "deny",
+    rules: [
+      {
+        tool: "fetch",
+        action: "allow",
+        arguments: {
+          urls: [{ pointer: "/url", schemes: ["http", "https"], hosts }],
+        },
+      },
+    ],
+  });
+
+test("wildcard URL hosts never match private, loopback or link-local literal hosts", () => {
+  // SPEC: URL rules block private/loopback/link-local ranges on the literal
+  // host. WHATWG URL host parsing turns decimal, hex, octal and shortened
+  // IPv4 spellings into dotted quads and keeps a trailing dot on names
+  // (https://url.spec.whatwg.org/#concept-ipv4-parser). Ranges: RFC 1918
+  // private, RFC 1122 §3.2.1.3 this-network and loopback, RFC 3927 link-local,
+  // RFC 6598 shared address space, RFC 5771 multicast, RFC 1112 §4 reserved
+  // class E, RFC 4291 §2.5.2-2.5.6 IPv6 unspecified, loopback, link-local and
+  // IPv4-mapped, RFC 4193 unique local, RFC 3879 site-local, RFC 6052
+  // NAT64 well-known prefix, RFC 3056 6to4, RFC 4291 §2.7 multicast, and
+  // RFC 6761 §6.3 localhost names.
+  const any = urlPolicy(["*"]);
+  for (const url of [
+    "https://example.com/",
+    "https://sub.example.com./",
+    "http://203.0.113.5/",
+    "http://172.32.0.1/",
+    "http://192.169.0.1/",
+    "http://100.128.0.1/",
+    "https://[2001:db8::1]/",
+  ])
+    expect(any.decide("fetch", { url }).action, url).toBe("allow");
+  for (const url of [
+    "http://127.0.0.1/",
+    "http://2130706433/",
+    "http://0x7f.1/",
+    "http://0177.0.0.1/",
+    "http://127.1/",
+    "http://127.0.0.1./",
+    "http://0.0.0.0/",
+    "http://10.1/",
+    "http://172.16.0.1/",
+    "http://172.31.255.255/",
+    "http://192.168.1.1/",
+    "http://169.254.169.254/",
+    "http://100.64.0.1/",
+    "http://224.0.0.1/",
+    "http://255.255.255.255/",
+    "http://[::]/",
+    "http://[::1]/",
+    "http://[0:0:0:0:0:0:0:1]/",
+    "http://[::ffff:127.0.0.1]/",
+    "http://[::ffff:a9fe:a9fe]/",
+    "http://[::127.0.0.1]/",
+    "http://[64:ff9b::a9fe:a9fe]/",
+    "http://[2002:7f00:1::]/",
+    "http://[fe80::1]/",
+    "http://[febf::1]/",
+    "http://[fec0::1]/",
+    "http://[fc00::1]/",
+    "http://[fd12:3456::1]/",
+    "http://[ff02::1]/",
+    "http://localhost/",
+    "http://LOCALHOST./",
+    "http://app.localhost/",
+  ])
+    expect(any.decide("fetch", { url }).action, url).toBe("deny");
+
+  const explicit = urlPolicy(["*", "127.0.0.1", "localhost"]);
+  for (const url of ["http://127.0.0.1:8080/", "http://2130706433/"])
+    expect(explicit.decide("fetch", { url }).action, url).toBe("allow");
+  expect(explicit.decide("fetch", { url: "http://localhost/" }).action).toBe(
+    "allow",
+  );
+  expect(explicit.decide("fetch", { url: "http://127.0.0.2/" }).action).toBe(
+    "deny",
+  );
+
+  const suffix = urlPolicy(["*.example.com"]);
+  for (const url of ["https://a.example.com/", "https://b.a.example.com./"])
+    expect(suffix.decide("fetch", { url }).action, url).toBe("allow");
+  for (const url of [
+    "https://example.com/",
+    "https://evilexample.com/",
+    "https://a.example.com.invalid/",
+    "https://a.example.com@other.invalid/",
+  ])
+    expect(suffix.decide("fetch", { url }).action, url).toBe("deny");
+  for (const hosts of [
+    ["*."],
+    ["**"],
+    ["a.*.com"],
+    ["*.com:443"],
+    ["*example.com"],
+  ])
+    expect(() => urlPolicy(hosts), hosts[0]).toThrow(/host/i);
+});
+
+test("alternate spellings of private IPv4 addresses never match a wildcard host", () => {
+  // WHATWG URL accepts a single 32-bit number and 0x-prefixed parts as IPv4
+  // (https://url.spec.whatwg.org/#ipv4-number-parser); RFC 4291 §2.5.5.2
+  // embeds IPv4 in ::ffff:0:0/96.
+  const any = urlPolicy(["*"]);
+  const ranges: [number, number][] = [
+    [0x7f000000, 8],
+    [0x0a000000, 8],
+    [0xa9fe0000, 16],
+    [0xc0a80000, 16],
+    [0xac100000, 12],
+  ];
+  fc.assert(
+    fc.property(
+      fc.constantFrom(...ranges),
+      fc.nat(),
+      ([base, bits], offset) => {
+        const address = base + (offset % 2 ** (32 - bits));
+        const hex = (value: number) => value.toString(16);
+        for (const host of [
+          String(address),
+          "0x" + hex(address),
+          `[::ffff:${hex(Math.floor(address / 65536))}:${hex(address % 65536)}]`,
+        ])
+          expect(any.decide("fetch", { url: `http://${host}/` }).action).toBe(
+            "deny",
+          );
+      },
+    ),
+  );
+});
+
 test("checks canonical ancestry and deny globs through traversal, symlinks, and missing leaves", () => {
   const policy = compile({
     default: "deny",

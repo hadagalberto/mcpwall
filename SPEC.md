@@ -60,6 +60,8 @@ directory resolves, supporting tools that create files. Windows and macOS
 case differences are confirmed against filesystem identity so a case-sensitive
 volume cannot alias two distinct roots in the policy. The original call
 arguments are forwarded to preserve the upstream tool's argument contract.
+URL host entries can be exact, `*.<name>` or `*`; wildcards never match
+literal private, loopback or link-local hosts, which must be listed exactly.
 The [known limitations](docs/policy.md#known-limitations) describe that
 filesystem boundary and the literal-host scope of URL rules.
 
