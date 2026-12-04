@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mcpwall policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["default"],
+  "properties": {
+    "default": { "$ref": "#/$defs/action" },
+    "rules": {
+      "type": "array",
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/rule" }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "maxConcurrent": { "type": "integer", "minimum": 1, "maximum": 4096 },
+        "rateLimits": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/rateLimit" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "action": { "enum": ["allow", "deny", "ask"] },
+    "tool": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9_.?*-]+$"
+    },
+    "pointer": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "action"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/tool" },
+        "action": { "$ref": "#/$defs/action" },
+        "arguments": { "$ref": "#/$defs/arguments" }
+      }
+    },
+    "arguments": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "schema": { "type": ["object", "boolean"] },
+        "regex": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/regex" }
+        },
+        "paths": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/path" }
+        },
+        "urls": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/url" }
+        }
+      }
+    },
+    "regex": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer", "pattern"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "pattern": { "type": "string", "maxLength": 512 },
+        "flags": {
+          "type": "string",
+          "maxLength": 3,
+          "pattern": "^[ims]*$"
+        }
+      }
+    },
+    "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer", "allowRoots"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "allowRoots": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        },
+        "denyGlobs": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        }
+      }
+    },
+    "url": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer", "schemes", "hosts"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "schemes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "enum": ["http", "https", "ws", "wss", "ftp"] }
+        },
+        "hosts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1, "maxLength": 253 }
+        }
+      }
+    },
+    "rateLimit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "capacity", "refillPerSecond"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/tool" },
+        "capacity": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+        "refillPerSecond": {
+          "type": "number",
+          "minimum": 0.001,
+          "maximum": 1000000
+        }
+      }
+    }
+  }
+}

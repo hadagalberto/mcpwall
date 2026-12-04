@@ -62,6 +62,17 @@ export function members(source: string, start = 0): Map<string, Span> {
   return spans;
 }
 
+/** Iterate the opaque elements of an already parsed JSON array. */
+export function* elements(source: string, start: number): Generator<Span> {
+  let offset = skipSpace(source, start + 1);
+  while (source[offset] !== "]") {
+    const end = valueEnd(source, offset);
+    yield { start: offset, end };
+    offset = skipSpace(source, end);
+    if (source[offset] === ",") offset = skipSpace(source, offset + 1);
+  }
+}
+
 export function rewrite(
   source: string,
   edits: { span: Span; value: string }[],

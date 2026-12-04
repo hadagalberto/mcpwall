@@ -10,9 +10,13 @@ test("pins the documented MCP revisions", () => {
   expect(MCP_PREVIOUS_REVISION).toBe("2025-11-25");
 });
 
-test.each(["README.md", "README.pt-BR.md"])(
+test.each([
+  ["README.md", 2],
+  ["README.pt-BR.md", 2],
+  ["docs/policy.md", 3],
+] as const)(
   "runs every shell example in %s from the repository root",
-  (filename) => {
+  (filename, count) => {
     const root = fileURLToPath(new URL("../", import.meta.url));
     const source = readFileSync(
       new URL(`../${filename}`, import.meta.url),
@@ -22,10 +26,13 @@ test.each(["README.md", "README.pt-BR.md"])(
       source.matchAll(/^```sh\n([^\n]+)\n```$/gm),
       (match) => match[1]!,
     );
-    expect(examples).toHaveLength(1);
+    expect(examples).toHaveLength(count);
     expect(source.match(/^```\w+/gm)).toHaveLength(examples.length);
     for (const example of examples) {
-      const [program, ...args] = example.split(" ");
+      const [program, ...args] = Array.from(
+        example.matchAll(/'([^']*)'|[^\s']+/g),
+        (match) => match[1] ?? match[0],
+      );
       expect(program).toBe("node");
       const result = spawnSync(
         process.execPath,
@@ -43,7 +50,19 @@ test.each(["README.md", "README.pt-BR.md"])(
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
-      expect(result.stdout).toBe("");
+      if (args[1] === "check") {
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          default: "deny",
+          rules: [
+            { tool: "echo", action: "allow" },
+            { tool: "review", action: "ask" },
+          ],
+        });
+      } else if (args[1] === "test") {
+        expect(JSON.parse(result.stdout)).toEqual({ action: "allow", rule: 1 });
+      } else {
+        expect(result.stdout).toBe("");
+      }
     }
   },
 );

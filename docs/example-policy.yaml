@@ -1,0 +1,22 @@
+default: deny
+rules:
+  - tool: echo
+    action: allow
+    arguments:
+      schema:
+        type: object
+        required: [text]
+        properties:
+          text: { type: string }
+        additionalProperties: false
+      regex:
+        - pointer: /text
+          pattern: "^sample-[0-9]+$"
+  - tool: review
+    action: ask
+limits:
+  maxConcurrent: 4
+  rateLimits:
+    - tool: echo
+      capacity: 3
+      refillPerSecond: 1

@@ -1,6 +1,20 @@
 import { expect, test } from "vitest";
-import { parseMessage } from "../src/jsonrpc.js";
-import { Router } from "../src/router.js";
+import { parseMessage, type Frame } from "../src/jsonrpc.js";
+import { Router, type Side } from "../src/router.js";
+
+function transparentRouter() {
+  const router = new Router();
+  return {
+    forward(side: Side, frame: Frame) {
+      const message = router.route(side, frame);
+      if (message)
+        expect(message.destination).toBe(
+          side === "client" ? "server" : "client",
+        );
+      return message?.source;
+    },
+  };
+}
 
 function frame(body: Record<string, unknown>) {
   return parseMessage(JSON.stringify({ jsonrpc: "2.0", ...body }));
@@ -9,7 +23,7 @@ function frame(body: Record<string, unknown>) {
 // JSON-RPC §5 correlates each reply with its request's original ID.
 // https://www.jsonrpc.org/specification
 test("isolates simultaneous equal IDs from both peers, including numeric and string IDs", () => {
-  const router = new Router();
+  const router = transparentRouter();
   const fromClient = router.forward(
     "client",
     frame({ id: 7, method: "tools/call" }),
@@ -65,7 +79,7 @@ test.each([
 ] as const)(
   "remaps cancellation from %s, clears state, and discards the late response",
   (sender, receiver) => {
-    const router = new Router();
+    const router = transparentRouter();
     const requestId = "fixture";
     const request = frame({ id: requestId, method: "example/wait" });
     const cancelled = frame({
@@ -102,7 +116,7 @@ test.each([
 );
 
 test("ignores initialize cancellation and maps its reply normally", () => {
-  const router = new Router();
+  const router = transparentRouter();
   const wireId: unknown = JSON.parse(
     router.forward(
       "client",
@@ -130,7 +144,7 @@ test("ignores initialize cancellation and maps its reply normally", () => {
 });
 
 test("rejects duplicate in-flight IDs and ambiguous duplicate control fields", () => {
-  const router = new Router();
+  const router = transparentRouter();
   router.forward("client", frame({ id: "__proto__", method: "example/wait" }));
   expect(() =>
     router.forward("client", frame({ id: "__proto__", method: "ping" })),
@@ -156,13 +170,13 @@ test.each([null, 0.5, 9007199254740992])(
   (id) => {
     // MCP requires string/integer IDs. RFC 8259 §6 defines the interoperable integer range.
     expect(() =>
-      new Router().forward("client", frame({ id, method: "ping" })),
+      transparentRouter().forward("client", frame({ id, method: "ping" })),
     ).toThrow("Invalid MCP request ID");
   },
 );
 
 test("preserves opaque JSON, including numeric precision and unknown fields during ID rewriting", () => {
-  const router = new Router();
+  const router = transparentRouter();
   const source = String.raw` { "params": {"id":"inside","text":"}\\\"[","n":9007199254740993,"huge":1e999}, "\u0069d" : 4, "jsonrpc":"2.0","method":"extension/example","x": [true,null,{}] } `;
   const forwarded = router.forward("client", parseMessage(source))!;
   expect(forwarded).toContain(
@@ -188,7 +202,7 @@ test("preserves opaque JSON, including numeric precision and unknown fields duri
 test("checks numeric IDs before rounding and restores valid noncanonical integers", () => {
   // RFC 8259 §6: https://www.rfc-editor.org/rfc/rfc8259.html#section-6
   // This fraction rounds to 1 in binary64. It must not alias the valid integer 1.
-  const router = new Router();
+  const router = transparentRouter();
   const fraction = parseMessage(
     '{"jsonrpc":"2.0","id":1.0000000000000000001,"method":"ping"}',
   );
@@ -206,7 +220,7 @@ test("checks numeric IDs before rounding and restores valid noncanonical integer
 
 test("preserves modern version metadata and the upstream unsupported-version error", () => {
   // https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning
-  const router = new Router();
+  const router = transparentRouter();
   const params = {
     _meta: { "io.modelcontextprotocol/protocolVersion": "1900-01-01" },
   };
@@ -230,7 +244,7 @@ test("preserves modern version metadata and the upstream unsupported-version err
 // The subscription ID is the original listen request ID, even inside notifications and results.
 // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions
 test("correlates modern subscription notifications, completions and server-side cancellations", () => {
-  const router = new Router();
+  const router = transparentRouter();
   const subscriptionKey = "io.modelcontextprotocol/subscriptionId";
   const listen = (id: string) =>
     frame({

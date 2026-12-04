@@ -1,5 +1,7 @@
 import { isObject, type Frame } from "./jsonrpc.js";
 import { members, rewrite, type Span } from "./json-spans.js";
+import { filterTools, toolCall } from "./policy-wire.js";
+import { invalidCall, type PolicyError, type PolicySession } from "./policy.js";
 
 export type Side = "client" | "server";
 type Id = string | number;
@@ -10,6 +12,22 @@ interface Pending {
   originalSource: string;
   forwarded: string;
   method: string;
+  release?: () => void;
+}
+
+interface Routed {
+  destination: Side;
+  source: string;
+}
+
+function rpcError(id: string, error: PolicyError): string {
+  return (
+    '{"jsonrpc":"2.0","id":' +
+    id +
+    ',"error":' +
+    JSON.stringify({ code: error.code, message: error.message }) +
+    "}"
+  );
 }
 
 class PendingRequests {
@@ -17,8 +35,6 @@ class PendingRequests {
   readonly forwarded = new Map<Id, Pending>();
 
   add(pending: Pending): void {
-    if (this.original.has(pending.original))
-      throw new Error("Duplicate in-flight request ID");
     this.original.set(pending.original, pending);
     this.forwarded.set(pending.forwarded, pending);
   }
@@ -26,6 +42,7 @@ class PendingRequests {
   remove(pending: Pending): void {
     this.original.delete(pending.original);
     this.forwarded.delete(pending.forwarded);
+    pending.release?.();
   }
 }
 
@@ -56,7 +73,18 @@ export class Router {
   private readonly client = new PendingRequests();
   private readonly server = new PendingRequests();
 
-  forward(side: Side, frame: Frame): string | undefined {
+  constructor(private readonly policy?: PolicySession) {}
+
+  route(side: Side, frame: Frame): Routed | undefined {
+    const forwarded = this.forward(side, frame);
+    if (typeof forwarded !== "string") return forwarded;
+    return {
+      source: forwarded,
+      destination: side === "client" ? "server" : "client",
+    };
+  }
+
+  private forward(side: Side, frame: Frame): string | Routed | undefined {
     const { source, message } = frame;
     const envelope = members(source);
     const outgoing = this[side];
@@ -68,8 +96,35 @@ export class Router {
       const { id, method } = frame.message;
       if (!sourceId(id, originalSource))
         throw new Error("Invalid MCP request ID");
+      if (outgoing.original.has(id))
+        throw new Error("Duplicate in-flight request ID");
+      let release: (() => void) | undefined;
+      if (this.policy && side === "client" && method === "tools/call") {
+        let call: ReturnType<typeof toolCall>;
+        try {
+          call = toolCall(source, message.params, envelope.get("params"));
+        } catch {
+          return {
+            destination: side,
+            source: rpcError(originalSource, invalidCall),
+          };
+        }
+        const admission = this.policy.admit(call.name, call.args);
+        if (admission.action !== "allow")
+          return {
+            destination: side,
+            source: rpcError(originalSource, admission),
+          };
+        release = admission.release;
+      }
       const forwarded = String(++this.nextId);
-      outgoing.add({ original: id, originalSource, forwarded, method });
+      outgoing.add({
+        original: id,
+        originalSource,
+        forwarded,
+        method,
+        ...(release && { release }),
+      });
       return rewrite(source, [{ span, value: JSON.stringify(forwarded) }]);
     }
 
@@ -80,6 +135,12 @@ export class Router {
     };
 
     if (frame.kind === "notification") {
+      if (
+        this.policy &&
+        side === "client" &&
+        (message.method === "tools/call" || message.method === "tools/list")
+      )
+        return undefined;
       const params = envelope.get("params");
       if (message.method === "notifications/cancelled") {
         if (!params || !isObject(message.params)) return undefined;
@@ -128,9 +189,27 @@ export class Router {
     const edits = [
       { span: envelope.get("id")!, value: pending.originalSource },
     ];
-    if (pending.method === "subscriptions/listen" && frame.kind === "success") {
-      const span = subscriptionMember(envelope.get("result"));
-      if (span) edits.push({ span, value: pending.originalSource });
+    if (frame.kind === "success") {
+      if (pending.method === "subscriptions/listen") {
+        const span = subscriptionMember(envelope.get("result"));
+        if (span) edits.push({ span, value: pending.originalSource });
+      }
+      if (this.policy && side === "server" && pending.method === "tools/list") {
+        try {
+          const edit = filterTools(
+            this.policy.policy,
+            source,
+            frame.message.result,
+            envelope.get("result")!,
+          );
+          if (edit) edits.push(edit);
+        } catch {
+          return rpcError(pending.originalSource, {
+            code: -32603,
+            message: "Invalid upstream tools/list result",
+          });
+        }
+      }
     }
     return rewrite(source, edits);
   }

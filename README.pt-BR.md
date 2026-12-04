@@ -24,6 +24,13 @@ e a negociação da revisão
 Os limites de tamanho de mensagens e duração da sessão são configurados por
 `MCPWALL_MAX_FRAME_BYTES` e `MCPWALL_SESSION_TIMEOUT_MS`.
 
-Esta etapa cobre o transporte stdio. O servidor é executado com as permissões
-do usuário. Consulte o [README em inglês](README.md#known-limitations) para ver
-as limitações.
+## Validar uma política
+
+```sh
+node dist/cli.js check docs/example-policy.yaml
+```
+
+Use `wrap --policy` para filtrar a lista de ferramentas, controlar chamadas
+e aplicar limites por sessão. O servidor é executado com as permissões do
+usuário. Consulte o [guia de políticas](docs/policy.md) para ver exemplos e
+limitações.

@@ -130,3 +130,42 @@ test("relays SDK lifecycle, paginated tools, resources, prompts, and reverse req
     await client.close();
   }
 });
+
+test("filters and enforces policy with the official SDK on both sides", async () => {
+  const policy = fileURLToPath(
+    new URL("../docs/example-policy.yaml", import.meta.url),
+  );
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [cli, "wrap", "--policy", policy, "--", process.execPath, server],
+    stderr: "ignore",
+    env: { MCPWALL_SESSION_TIMEOUT_MS: "10000" },
+  });
+  const client = new Client({
+    name: "synthetic-policy-client",
+    version: "1.0.0",
+  });
+  try {
+    await client.connect(transport, { timeout: 5000 });
+    await expect(client.listTools()).resolves.toEqual({
+      tools: [{ name: "echo", inputSchema: { type: "object" } }],
+      nextCursor: "second-page",
+    });
+    await expect(client.listTools({ cursor: "second-page" })).resolves.toEqual({
+      tools: [],
+    });
+    await expect(client.callTool({ name: "wait" })).rejects.toMatchObject({
+      code: -32010,
+    });
+    await expect(
+      client.callTool({ name: "echo", arguments: { text: "INVALID" } }),
+    ).rejects.toMatchObject({ code: -32010 });
+    await expect(
+      client.callTool({ name: "echo", arguments: { text: "sample-42" } }),
+    ).resolves.toEqual({
+      content: [{ type: "text", text: "sample-42" }],
+    });
+  } finally {
+    await client.close();
+  }
+});

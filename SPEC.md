@@ -36,6 +36,25 @@ YAML file, validated against a published JSON Schema (`schema/policy.schema.json
 - Rate limits per tool (token bucket) and a max-concurrent-calls limit.
 - Response rules: max result size, redaction patterns, injection scanning mode (`off | flag | block`).
 
+Milestone 2 implements the [policy file contract](docs/policy.md) for stdio.
+Rules use first-match ordering, and discovery hides tools whose name-only
+rules preclude every allow or ask. A conditional allow remains discoverable
+so a client can submit arguments for evaluation. The runtime enforces MCP's
+recommended ASCII tool names to make wildcard decisions unambiguous.
+An `ask` decision reports approval required until the approval workflow is
+implemented. Rate and concurrency limits are scoped to a wrapper session,
+where request completion and cancellation are observable.
+
+Path checks use the host filesystem and compare canonical targets. An
+unresolvable path or ambiguous traversal is rejected because ancestry cannot
+be established. A missing final component is permitted when its containing
+directory resolves, supporting tools that create files. Windows and macOS
+case differences are confirmed against filesystem identity so a case-sensitive
+volume cannot alias two distinct roots in the policy. The original call
+arguments are forwarded to preserve the upstream tool's argument contract.
+The [known limitations](docs/policy.md#known-limitations) describe that
+filesystem boundary and the literal-host scope of URL rules.
+
 ## Tool pinning (rug-pull detection)
 
 On first sight, store a hash of each tool's name, description, input schema and annotations in a local pin file. On later sessions or `list_changed`, any difference is reported; policy decides `warn | block | ask`. `mcpwall pins approve` accepts the new definition.

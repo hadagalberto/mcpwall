@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { PassThrough, type Readable, type Writable } from "node:stream";
 import { DEFAULT_FRAME_BYTES, readFrames } from "./framing.js";
+import type { Policy } from "./policy.js";
 import { Router, type Side } from "./router.js";
 
 export const DEFAULT_SESSION_MS = 24 * 60 * 60 * 1000;
@@ -25,6 +26,7 @@ interface Options {
   sessionTimeoutMs?: number;
   shutdownGraceMs?: number;
   interrupt?: AbortSignal;
+  policy?: Policy;
 }
 
 export function write(
@@ -54,7 +56,7 @@ export async function runProxy(
   options: Options = {},
 ): Promise<ProxyExit> {
   const child = spawn(command, args, { stdio: "pipe", windowsHide: true });
-  const router = new Router();
+  const router = new Router(options.policy?.session());
   const stopWrites = new AbortController();
   const grace = options.shutdownGraceMs ?? 1000;
   let phaseTimer: NodeJS.Timeout | undefined;
@@ -154,11 +156,7 @@ export async function runProxy(
   options.interrupt?.addEventListener("abort", onInterrupt, { once: true });
   if (options.interrupt?.aborted) onInterrupt();
 
-  async function relay(
-    side: Side,
-    source: Readable,
-    destination: Writable,
-  ): Promise<void> {
+  async function relay(side: Side, source: Readable): Promise<void> {
     const frameBytes = options.frameBytes ?? DEFAULT_FRAME_BYTES;
     try {
       for await (const frame of readFrames(
@@ -166,12 +164,18 @@ export async function runProxy(
         frameBytes,
       )) {
         if (failed || (stopping && side === "client")) return;
-        const forwarded = router.forward(side, frame);
-        if (forwarded !== undefined) {
+        const forwarded = router.route(side, frame);
+        if (forwarded) {
           try {
-            await write(destination, forwarded + "\n", stopWrites.signal);
+            const destination =
+              forwarded.destination === "client" ? io.stdout : child.stdin;
+            await write(
+              destination,
+              forwarded.source + "\n",
+              stopWrites.signal,
+            );
           } catch {
-            if (side === "server" && !forced)
+            if (forwarded.destination === "client" && !forced)
               fail("Could not write client stdout");
             return;
           }
@@ -199,8 +203,8 @@ export async function runProxy(
   child.stderr.on("error", () => fail("Could not read upstream stderr"));
 
   const drained = Promise.all([
-    relay("client", io.stdin, child.stdin),
-    relay("server", child.stdout, io.stdout),
+    relay("client", io.stdin),
+    relay("server", child.stdout),
     closed,
   ]).then(async ([, , status]) => {
     diagnostics.end();

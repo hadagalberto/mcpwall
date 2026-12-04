@@ -31,11 +31,23 @@ handshake traffic. The endpoints handle version agreement. The SDK interop
 suite covers the legacy handshake. Wire tests cover modern version errors and
 subscription correlation.
 
+## Enforce a policy
+
+Validate the example from the repository root.
+
+```sh
+node dist/cli.js check docs/example-policy.yaml
+```
+
+Pass the file to `wrap --policy` to filter discovery, check tool calls and
+apply per-session limits. The [policy guide](docs/policy.md) shows how to
+dry-run a decision and describes the file format and error codes.
+
 ## Known limitations
 
-- This milestone provides transport only. Upstream programs run with the
-  caller's permissions, and tool calls and results pass through without policy
-  enforcement, filtering, or redaction.
+- Policy enforcement requires `--policy`. Upstream programs run with the
+  caller's permissions. See the [policy limitations](docs/policy.md#known-limitations)
+  for the scope of tool filtering, argument checks and approval decisions.
 - Frame limits apply to each input line. A partial line below the limit can
   stall until the session deadline, and pending requests can accumulate until
   their response, cancellation, or session close.
