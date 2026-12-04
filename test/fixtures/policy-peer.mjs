@@ -28,6 +28,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "tools/call") {
     seen.push(params.name);
     if (id !== undefined) send({ id, result: { received: params } });
+  } else if (method === "tasks/result") {
+    // Echo the task ID as the deferred CallToolResult text.
+    send({ id, result: { content: [{ type: "text", text: params.taskId }] } });
   }
 }
 send({ method: "fixture/seen", params: { calls: seen } });

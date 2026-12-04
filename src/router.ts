@@ -28,6 +28,17 @@ import { discoveryRequired, ToolDiscovery } from "./tool-discovery.js";
 export type Side = "client" | "server";
 type Id = string | number;
 const subscriptionKey = "io.modelcontextprotocol/subscriptionId";
+// Task-augmented tools/call results arrive through these replies and
+// notifications instead of the tools/call reply. MCP 2025-11-25 returns the
+// CallToolResult from tasks/result. The 2026-07-28 tasks extension embeds it
+// in a terminal tasks/get reply and in notifications/tasks.
+// https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/tasks
+// https://modelcontextprotocol.io/specification/2026-07-28/basic/utilities/tasks
+const taskReplies = new Set(["tasks/result", "tasks/get", "tasks/list"]);
+const taskNotifications = new Set([
+  "notifications/tasks",
+  "notifications/tasks/status",
+]);
 
 interface Pending {
   key: Id;
@@ -40,6 +51,7 @@ interface Pending {
   started?: number;
   rule?: number;
   legacyForm?: boolean;
+  scan?: boolean;
 }
 
 interface Routed {
@@ -519,6 +531,9 @@ export class Router {
             legacyForm: formSupported(message.params.capabilities),
           }),
         ...(tool && { tool }),
+        ...(side === "client" &&
+          this.policy?.policy.responses &&
+          taskReplies.has(method) && { scan: true }),
         ...(this.discovery &&
           side === "client" &&
           method === "tools/list" && {
@@ -593,6 +608,33 @@ export class Router {
         ]);
       }
       if (listChanged) this.discovery?.invalidate();
+      const responses = this.policy?.policy.responses;
+      if (
+        responses &&
+        side === "server" &&
+        params &&
+        taskNotifications.has(frame.message.method)
+      ) {
+        const original = source.slice(params.start, params.end);
+        const scanned = scanReply(original, message.params, responses);
+        const blocked =
+          "code" in scanned ||
+          (scanned.findings.size > 0 && responses.injection === "block");
+        if ("code" in scanned)
+          this.report(`Dropped ${frame.message.method}: ${scanned.message}`);
+        else if (scanned.findings.size)
+          this.report(
+            `Prompt injection ${blocked ? "blocked" : "flagged"} in ${frame.message.method} (${[...scanned.findings].join(", ")})`,
+          );
+        if (blocked) {
+          event.decision = "block";
+          return undefined;
+        }
+        if (scanned.value !== original) {
+          event.decision = "redact";
+          return rewrite(source, [{ span: params, value: scanned.value }]);
+        }
+      }
       return source;
     }
 
@@ -682,7 +724,7 @@ export class Router {
       }
     }
     const responses = this.policy?.policy.responses;
-    if (responses && side === "server" && pending.tool) {
+    if (responses && side === "server" && (pending.tool || pending.scan)) {
       const span = envelope.get(frame.kind === "error" ? "error" : "result")!;
       const original = source.slice(span.start, span.end);
       const scanned = scanReply(
@@ -697,7 +739,7 @@ export class Router {
       if (scanned.findings.size) {
         const blocked = responses.injection === "block";
         this.report(
-          `Prompt injection ${blocked ? "blocked" : "flagged"} in result for ${pending.tool} (${[...scanned.findings].join(", ")})`,
+          `Prompt injection ${blocked ? "blocked" : "flagged"} in result for ${pending.tool ?? pending.method} (${[...scanned.findings].join(", ")})`,
         );
         if (blocked) {
           event.decision = "block";

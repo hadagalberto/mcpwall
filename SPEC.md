@@ -88,7 +88,11 @@ a pending pin is approved. See the [pin file contract](docs/policy.md#tool-pins)
 The opt-in `responses` policy applies the byte limit before scanning and
 after redaction because placeholders can expand a response. It covers both
 success and error bodies correlated with client tool calls so an upstream
-cannot sidestep scanning by returning a tool error. Prompt injection
+cannot sidestep scanning by returning a tool error. Task-augmented calls
+(MCP 2025-11-25 `tasks/result`, the 2026-07-28 tasks extension's terminal
+`tasks/get` and `notifications/tasks`) carry the deferred tool result, so
+those replies and notifications are scanned too; otherwise a server could
+require task execution to bypass scanning. Prompt injection
 diagnostics use stderr to keep flags out of the upstream-controlled result.
 In block mode, calls require a current, screened definition so guessing a
 hidden tool's name cannot bypass description scanning.

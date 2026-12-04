@@ -42,10 +42,17 @@ interface Scanned {
 function encodedPayloads(
   source: string,
   result: unknown,
+  start = 0,
+  blobs = new Map<number, "utf8" | "opaque">(),
 ): Map<number, "utf8" | "opaque"> {
-  const blobs = new Map<number, "utf8" | "opaque">();
-  if (!isObject(result) || !Array.isArray(result.content)) return blobs;
-  const content = members(source).get("content");
+  if (!isObject(result)) return blobs;
+  const fields = members(source, start);
+  // A task reply or notification nests the CallToolResult under `result`.
+  const nested = fields.get("result");
+  if (nested && isObject(result.result) && start === 0)
+    encodedPayloads(source, result.result, nested.start, blobs);
+  if (!Array.isArray(result.content)) return blobs;
+  const content = fields.get("content");
   if (!content) return blobs;
   let index = 0;
   for (const entry of elements(source, content.start)) {

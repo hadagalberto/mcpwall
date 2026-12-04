@@ -121,7 +121,10 @@ Changed pins require approval of the pending fingerprint through the local CLI.
 ## Result scanning
 
 Add `responses` to the policy to enable scanning for `tools/call` success
-and JSON-RPC error bodies. The [example policy](example-policy.yaml) enables
+and JSON-RPC error bodies. Task-augmented calls deliver their result later,
+so the same scanning applies to `tasks/result`, `tasks/get` and `tasks/list`
+replies and to `notifications/tasks` and `notifications/tasks/status`. A
+notification that exceeds the limit or is blocked is dropped. The [example policy](example-policy.yaml) enables
 secret redaction and injection flagging.
 
 - `maxResultBytes` limits the body to 1–16,777,216 UTF-8 bytes. The default
@@ -238,7 +241,9 @@ lock or invalid pin file causes the check to fail closed.
   Redirects and the upstream's choice of URL parser or network destination
   are outside this check.
 - Concurrency measures outstanding protocol requests. Cancellation releases
-  a slot even if upstream work continues. A new session starts with fresh
+  a slot even if upstream work continues. A task-augmented call releases
+  its slot when the server returns the task handle, so task execution is
+  not counted. A new session starts with fresh
   limits, and independent sessions can operate concurrently.
 - Policy files are trusted configuration. RE2 protects regex matching from
   catastrophic backtracking, but a complex JSON Schema can still be costly.
