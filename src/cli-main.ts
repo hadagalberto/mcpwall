@@ -3,6 +3,8 @@ import { ApprovalSession, defaultApprovalTimeout } from "./approval.js";
 import { AuditLog, defaultAuditBytes, readAudit } from "./audit.js";
 import { configureClient } from "./client-install.js";
 import { DEFAULT_FRAME_BYTES, MAX_FRAME_BYTES } from "./framing.js";
+import { runServe } from "./http-server.js";
+import type { Upstream } from "./http-session.js";
 import { canonicalJson, sha256 } from "./jcs.js";
 import { members } from "./json-spans.js";
 import { isObject, parseMessage } from "./jsonrpc.js";
@@ -19,7 +21,7 @@ import {
 } from "./proxy.js";
 
 const usage =
-  "Usage: mcpwall wrap [--policy <file>] [--pins <file>] [--audit <file>] [--approvals <file>] [--approve-cmd <exe>] [--approve-arg <arg>] -- <cmd> [args...] | check <file> | test <file> --call '<json>' | pins list <file> | pins approve <file> <tool> <hash> | pins reset <file> [tool] | audit verify|tail|stats <file> | install|uninstall <client> [--config <file>] [--apply]";
+  "Usage: mcpwall wrap [--policy <file>] [--pins <file>] [--audit <file>] [--approvals <file>] [--approve-cmd <exe>] [--approve-arg <arg>] -- <cmd> [args...] | serve --upstream <cmd|url> [--host <host>] [--port <port>] [policy options] [-- args...] | check <file> | test <file> --call '<json>' | pins list <file> | pins approve <file> <tool> <hash> | pins reset <file> [tool] | audit verify|tail|stats <file> | install|uninstall <client> [--config <file>] [--apply]";
 
 function readLimit(
   env: NodeJS.ProcessEnv,
@@ -66,9 +68,12 @@ export async function runCli(
   let sessionTimeoutMs: number;
   let command: string;
   let commandArgs: readonly string[];
+  let serve:
+    | { upstream: Upstream; host: string; port: number; timeoutMs: number }
+    | undefined;
   let policy: Policy | undefined;
   let pins: PinStore | undefined;
-  let approval: ApprovalSession | undefined;
+  let approval: ((owner?: string) => ApprovalSession) | undefined;
   let audit: AuditLog | undefined;
   try {
     if (verb === "install" || verb === "uninstall") {
@@ -151,34 +156,81 @@ export async function runCli(
       return { code: 0, signal: null };
     }
     const separator = args.indexOf("--");
-    const executable = args[separator + 1];
-    if (verb !== "wrap" || separator < 1 || !executable) throw new Error(usage);
+    if (verb !== "wrap" && verb !== "serve") throw new Error(usage);
+    const end = separator === -1 ? args.length : separator;
+    const flags = [
+      "--policy",
+      "--pins",
+      "--audit",
+      "--approve-cmd",
+      "--approvals",
+    ];
+    if (verb === "serve") flags.push("--upstream", "--host", "--port");
     const options = new Map<string, string>();
     const approvalArgs: string[] = [];
-    for (let index = 1; index < separator; index += 2) {
+    for (let index = 1; index < end; index += 2) {
       const key = args[index]!;
       const value = args[index + 1];
-      if (key === "--approve-arg" && index + 1 < separator) {
+      if (key === "--approve-arg" && index + 1 < end) {
         approvalArgs.push(value!);
         continue;
       }
       if (
-        ![
-          "--policy",
-          "--pins",
-          "--audit",
-          "--approve-cmd",
-          "--approvals",
-        ].includes(key) ||
-        index + 1 >= separator ||
+        !flags.includes(key) ||
+        index + 1 >= end ||
         !value ||
         options.has(key)
       )
         throw new Error(usage);
       options.set(key, value);
     }
+    const executable =
+      verb === "serve"
+        ? options.get("--upstream")
+        : separator >= 1
+          ? args[separator + 1]
+          : undefined;
+    if (!executable) throw new Error(usage);
     command = executable;
-    commandArgs = args.slice(separator + 2);
+    commandArgs =
+      separator === -1
+        ? []
+        : args.slice(separator + (verb === "serve" ? 1 : 2));
+    if (verb === "serve") {
+      let upstream: Upstream = { command, args: commandArgs };
+      if (command.includes("://")) {
+        const url = new URL(command);
+        if (
+          !["http:", "https:"].includes(url.protocol) ||
+          url.username ||
+          url.password ||
+          url.hash ||
+          commandArgs.length
+        )
+          throw new Error(
+            "Expected an HTTP(S) upstream URL without credentials, fragment or arguments",
+          );
+        upstream = url;
+        command = url.href;
+      }
+      const host = options.get("--host") ?? "127.0.0.1";
+      if (!/^[a-zA-Z0-9.:-]+$/.test(host))
+        throw new Error("Invalid HTTP listen host");
+      const rawPort = options.get("--port");
+      const port =
+        rawPort === "0" ? 0 : readLimit({ port: rawPort }, "port", 8787, 65535);
+      serve = {
+        upstream,
+        host,
+        port,
+        timeoutMs: readLimit(
+          env,
+          "MCPWALL_HTTP_TIMEOUT_MS",
+          30_000,
+          2_147_483_647,
+        ),
+      };
+    }
     const policyFile = options.get("--policy");
     const pinFile = options.get("--pins");
     const approvalFile = options.get("--approvals");
@@ -188,7 +240,7 @@ export async function runCli(
     const loaded = policyFile ? loadPolicy(policyFile) : undefined;
     policy = loaded?.policy;
     if (policy?.pinning && !pinFile)
-      throw new Error("Pinning policy requires wrap --pins <file>");
+      throw new Error(`Pinning policy requires ${verb} --pins <file>`);
     if (pinFile) {
       pins = new PinStore(pinFile);
       policy ??= compilePolicy("default: allow");
@@ -206,28 +258,31 @@ export async function runCli(
       2_147_483_647,
     );
     if (policy) {
-      approval = new ApprovalSession({
-        scope: sha256(
-          canonicalJson([
-            process.cwd(),
-            command,
-            commandArgs,
-            loaded?.source ?? null,
-            pinFile ? path.resolve(pinFile) : null,
-          ]),
-        ),
-        ...(approvalCommand && {
-          command: approvalCommand,
-          args: approvalArgs,
-        }),
-        ...(approvalFile && { filename: path.resolve(approvalFile) }),
-        timeoutMs: readLimit(
-          env,
-          "MCPWALL_APPROVAL_TIMEOUT_MS",
-          defaultApprovalTimeout,
-          2_147_483_647,
-        ),
-      });
+      const scope = [
+        process.cwd(),
+        command,
+        commandArgs,
+        loaded?.source ?? null,
+        pinFile ? path.resolve(pinFile) : null,
+      ];
+      const timeoutMs = readLimit(
+        env,
+        "MCPWALL_APPROVAL_TIMEOUT_MS",
+        defaultApprovalTimeout,
+        2_147_483_647,
+      );
+      approval = (owner) =>
+        new ApprovalSession({
+          scope: sha256(
+            canonicalJson(owner ? [...scope, "http", owner] : scope),
+          ),
+          ...(approvalCommand && {
+            command: approvalCommand,
+            args: approvalArgs,
+          }),
+          ...(approvalFile && { filename: path.resolve(approvalFile) }),
+          timeoutMs,
+        });
     }
     const auditFile = options.get("--audit");
     if (auditFile)
@@ -247,14 +302,23 @@ export async function runCli(
     return { code: 2, signal: null };
   }
   try {
-    return await runProxy(command, commandArgs, io, {
+    const shared = {
       frameBytes,
       sessionTimeoutMs,
       ...(interrupt && { interrupt }),
       ...(policy && { policy }),
       ...(pins && { pins }),
-      ...(approval && { approval }),
       ...(audit && { audit }),
+    };
+    if (serve)
+      return await runServe(io, {
+        ...shared,
+        ...serve,
+        ...(approval && { approval }),
+      });
+    return await runProxy(command, commandArgs, io, {
+      ...shared,
+      ...(approval && { approval: approval() }),
     });
   } finally {
     audit?.close();

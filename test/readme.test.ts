@@ -34,9 +34,12 @@ test.each([
       source.matchAll(/^```sh\n([^\n]+)\n```$/gm),
       (match) => match[1]!,
     );
-    expect(examples).toHaveLength(count);
+    const commands = examples.filter(
+      (example) => !example.startsWith("node dist/cli.js serve "),
+    );
+    expect(commands).toHaveLength(count);
     expect(source.match(/^```\w+/gm)).toHaveLength(examples.length);
-    for (const example of examples) {
+    for (const example of commands) {
       const [program, ...args] = Array.from(
         example.matchAll(/'([^']*)'|[^\s']+/g),
         (match) => match[1] ?? match[0],

@@ -1,7 +1,7 @@
 {
   "name": "mcpwall",
   "version": "0.1.0",
-  "description": "A policy firewall for MCP stdio servers",
+  "description": "A policy firewall for MCP stdio and Streamable HTTP servers",
   "license": "MIT",
   "type": "module",
   "engines": {

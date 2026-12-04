@@ -21,6 +21,14 @@ It is a drop-in wrapper: `mcpwall wrap --policy policy.yaml -- npx some-mcp-serv
   - Streamable HTTP: `mcpwall serve` exposes a Streamable HTTP endpoint and forwards to an upstream that is either stdio or Streamable HTTP. Handle `Mcp-Session-Id`, SSE responses, resumability headers, and Origin validation (DNS-rebinding protection) as the spec requires. Bind to 127.0.0.1 by default.
 - Use the official TypeScript SDK (`@modelcontextprotocol/sdk`) only in tests, as an independent real client and real server to prove interoperability.
 
+Milestone 5 serves `/mcp` and uses the same router for both upstream transports.
+The 2025-11-25 HTTP binding has isolated sessions and bounded SSE replay.
+The 2026-07-28 binding uses request-scoped replies and cancellation on
+disconnect because that revision removes transport session IDs and GET
+streams. The wall terminates each HTTP hop and issues its own session and
+event IDs so clients cannot select upstream sessions or replay cursors. The
+[HTTP transport guide](docs/http.md) describes limits and the local trust model.
+
 ## Policy
 
 YAML file, validated against a published JSON Schema (`schema/policy.schema.json`), with clear error messages including line/column.
@@ -116,7 +124,7 @@ history requires a trusted external copy of the checkpoint. See
 ## CLI
 
 - `mcpwall wrap [--policy <file>] [--audit <file>] [--pins <file>] [--approvals <file>] [--approve-cmd <exe>] [--approve-arg <arg>] -- <cmd> [args…]`
-- `mcpwall serve --upstream <cmd|url> [--port] [--host]`
+- `mcpwall serve --upstream <cmd|url> [--port <port>] [--host <host>] [wrap policy options] [-- args…]`
 - `mcpwall check <policy.yaml>` — validate and explain the policy.
 - `mcpwall test <policy.yaml> --call '<json>'` — dry-run a decision.
 - `mcpwall audit verify|tail|stats <file>`

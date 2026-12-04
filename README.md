@@ -1,9 +1,9 @@
 # mcpwall
 
-mcpwall wraps an MCP stdio server and forwards JSON-RPC requests, responses, and
-notifications between the client and server. It supports request correlation and
-cancellation in both directions, including sampling and elicitation during a
-legacy MCP session.
+mcpwall enforces policy on JSON-RPC traffic between an MCP client and server.
+It can wrap a stdio server or serve a Streamable HTTP endpoint backed by a
+stdio or HTTP server. It supports request correlation and cancellation,
+including sampling and elicitation during a legacy MCP session.
 
 ## Run from source
 
@@ -50,6 +50,19 @@ Use [approvals and audit](docs/operations.md) for human approval of `ask`
 rules and verification of redacted, rotating audit logs. The
 [client guide](docs/clients.md) shows how to preview, apply and undo a
 configuration change for Claude Code, Claude Desktop, Cursor, VS Code or Codex.
+
+## Serve Streamable HTTP
+
+Start a local HTTP endpoint backed by the synthetic stdio server.
+
+```sh
+node dist/cli.js serve --port 0 --upstream node -- test/fixtures/sdk-server.mjs
+```
+
+Point a Streamable HTTP client at the `/mcp` URL printed on stdout. `--port 0`
+selects an available port. Pass an HTTP(S) endpoint URL to `--upstream` to use
+an HTTP upstream. `serve` accepts the same policy, scan, pin, approval and
+audit options as `wrap`. See the [HTTP transport guide](docs/http.md).
 
 ## Known limitations
 

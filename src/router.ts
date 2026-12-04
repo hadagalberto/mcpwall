@@ -30,7 +30,7 @@ type Id = string | number;
 const subscriptionKey = "io.modelcontextprotocol/subscriptionId";
 
 interface Pending {
-  original: Id;
+  key: Id;
   originalSource: string;
   forwarded: string;
   method: string;
@@ -54,8 +54,9 @@ interface ResumeApproval {
 interface RouterOptions {
   approval?: ApprovalSession;
   audit?: AuditLog;
-  emit?: (routed: Routed) => void;
+  emit?: (routed: Routed, key?: Id) => void;
   fail?: () => void;
+  maxReverseRequests?: number;
 }
 
 interface Grant {
@@ -64,7 +65,7 @@ interface Grant {
 }
 
 interface Waiting {
-  original: Id;
+  key: Id;
   start: number;
   abort: AbortController;
   finish: (choice?: Choice) => Routed | undefined;
@@ -100,12 +101,12 @@ class PendingRequests {
   readonly forwarded = new Map<Id, Pending>();
 
   add(pending: Pending): void {
-    this.original.set(pending.original, pending);
+    this.original.set(pending.key, pending);
     this.forwarded.set(pending.forwarded, pending);
   }
 
   remove(pending: Pending): void {
-    this.original.delete(pending.original);
+    this.original.delete(pending.key);
     this.forwarded.delete(pending.forwarded);
     pending.release?.();
   }
@@ -159,11 +160,20 @@ export class Router {
       this.discovery = new ToolDiscovery(policy.policy, pins, report);
   }
 
-  route(side: Side, frame: Frame): Routed | undefined {
-    return this.process(side, frame);
+  route(side: Side, frame: Frame, key?: Id): Routed | undefined {
+    return this.process(side, frame, undefined, key);
   }
 
-  private process(side: Side, frame: Frame, grant?: Grant): Routed | undefined {
+  clientRequestKey(forwarded: string): Id | undefined {
+    return this.client.forwarded.get(forwarded)?.key;
+  }
+
+  private process(
+    side: Side,
+    frame: Frame,
+    grant?: Grant,
+    key?: Id,
+  ): Routed | undefined {
     const method =
       "method" in frame.message && typeof frame.message.method === "string"
         ? frame.message.method
@@ -176,7 +186,7 @@ export class Router {
       latency_ms: null,
       decision: "forward",
     };
-    const forwarded = this.forward(side, frame, event, grant);
+    const forwarded = this.forward(side, frame, event, grant, key);
     const routed =
       typeof forwarded === "string"
         ? {
@@ -226,7 +236,7 @@ export class Router {
   }
 
   private takeWaiting(waiting: Waiting): void {
-    this.waiting.delete(waiting.original);
+    this.waiting.delete(waiting.key);
     if (waiting.promptId) this.prompts.delete(waiting.promptId);
     waiting.abort.abort();
   }
@@ -246,7 +256,7 @@ export class Router {
 
   private waitForApproval(
     frame: Frame & { kind: "request" },
-    id: Id,
+    requestKey: Id,
     key: string,
     name: string,
     args: ReturnType<typeof toolCall>["args"],
@@ -258,13 +268,14 @@ export class Router {
     const approval = this.options.approval!;
     const abort = new AbortController();
     const waiting: Waiting = {
-      original: id,
+      key: requestKey,
       start: performance.now(),
       abort,
       finish: (choice) => {
         if (abort.signal.aborted) return;
         this.takeWaiting(waiting);
-        if (choice) return this.process("client", frame, { key, choice });
+        if (choice)
+          return this.process("client", frame, { key, choice }, requestKey);
         this.options.audit?.append({
           direction: "local-to-client",
           method: "tools/call",
@@ -276,11 +287,11 @@ export class Router {
         return rejection;
       },
     };
-    this.waiting.set(id, waiting);
+    this.waiting.set(requestKey, waiting);
     const emit = (choice?: Choice) => {
       try {
         const routed = waiting.finish(choice);
-        if (routed) this.options.emit?.(routed);
+        if (routed) this.options.emit?.(routed, requestKey);
       } catch {
         this.options.fail?.();
       }
@@ -291,7 +302,7 @@ export class Router {
       this.prompts.set(promptId, waiting);
       if (this.options.emit) {
         const timer = setTimeout(() => {
-          this.options.emit?.(cancelPrompt(promptId));
+          this.options.emit?.(cancelPrompt(promptId), requestKey);
           emit();
         }, approval.timeoutMs);
         abort.signal.addEventListener("abort", () => clearTimeout(timer), {
@@ -319,6 +330,7 @@ export class Router {
     frame: Frame,
     event: AuditEvent,
     grant?: Grant,
+    correlation?: Id,
   ): string | Routed | ResumeApproval | undefined {
     const { source, message } = frame;
     const envelope = members(source);
@@ -331,9 +343,17 @@ export class Router {
       const { id, method } = frame.message;
       if (!sourceId(id, originalSource))
         throw new Error("Invalid MCP request ID");
+      const key = correlation ?? id;
       if (
-        outgoing.original.has(id) ||
-        (side === "client" && this.waiting.has(id))
+        side === "server" &&
+        this.options.maxReverseRequests !== undefined &&
+        outgoing.forwarded.size >= this.options.maxReverseRequests
+      ) {
+        throw new Error("Too many pending reverse requests");
+      }
+      if (
+        outgoing.original.has(key) ||
+        (side === "client" && this.waiting.has(key))
       )
         throw new Error("Duplicate in-flight request ID");
       let release: (() => void) | undefined;
@@ -459,7 +479,7 @@ export class Router {
                 event.decision = "ask";
                 return this.waitForApproval(
                   frame,
-                  id,
+                  correlation ?? id,
                   key,
                   tool,
                   call.args,
@@ -487,7 +507,7 @@ export class Router {
       }
       const forwarded = String(++this.nextId);
       outgoing.add({
-        original: id,
+        key,
         originalSource,
         forwarded,
         method,
@@ -535,7 +555,8 @@ export class Router {
         const id = message.params.requestId;
         if (!span || !sourceId(id, source.slice(span.start, span.end)))
           return undefined;
-        const waiting = side === "client" ? this.waiting.get(id) : undefined;
+        const key = correlation ?? id;
+        const waiting = side === "client" ? this.waiting.get(key) : undefined;
         if (waiting) {
           this.takeWaiting(waiting);
           if (waiting.promptId) return cancelPrompt(waiting.promptId);
@@ -549,7 +570,7 @@ export class Router {
             { span, value: subscription.originalSource },
           ]);
         }
-        const pending = outgoing.original.get(id);
+        const pending = outgoing.original.get(key);
         if (!pending || pending.method === "initialize") return undefined;
         outgoing.remove(pending);
         return rewrite(source, [

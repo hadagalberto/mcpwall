@@ -1,8 +1,10 @@
 # mcpwall
 
-O mcpwall executa um servidor MCP via stdio e encaminha mensagens JSON-RPC.
-O proxy correlaciona respostas com suas requisições e encaminha cancelamentos
-nos dois sentidos, incluindo sessões legadas com sampling e elicitação.
+O mcpwall aplica políticas às mensagens JSON-RPC entre clientes e servidores
+MCP. Ele pode executar um servidor stdio ou fornecer um endpoint Streamable
+HTTP conectado a um servidor stdio ou HTTP. O proxy correlaciona respostas
+com suas requisições e encaminha cancelamentos. Sessões legadas também
+permitem sampling e elicitação.
 
 ## Executar a partir do código-fonte
 
@@ -40,3 +42,15 @@ Consulte o [guia de políticas](docs/policy.md) para ver exemplos e limitações
 O [guia de aprovações e auditoria](docs/operations.md) explica como aprovar
 chamadas e verificar os registros. O [guia de clientes](docs/clients.md) mostra
 como visualizar, aplicar e desfazer mudanças na configuração.
+
+## Servir por Streamable HTTP
+
+Inicie um endpoint HTTP local com o servidor stdio sintético do repositório.
+
+```sh
+node dist/cli.js serve --port 0 --upstream node -- test/fixtures/sdk-server.mjs
+```
+
+Configure o cliente com a URL `/mcp` exibida na saída padrão. `--port 0`
+seleciona uma porta disponível. Para conectar um servidor HTTP, passe a URL
+do endpoint em `--upstream`. Consulte o [guia do transporte HTTP](docs/http.md).
