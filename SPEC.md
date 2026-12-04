@@ -67,7 +67,10 @@ when the client discovers them. A `list_changed` event invalidates discovery,
 including outstanding list replies, until the client lists again. Using the
 client's next list request preserves its authorization, protocol metadata and
 pagination. Approval names the exact pending fingerprint and never overrides
-argument policy or description screening. See the [pin file contract](docs/policy.md#tool-pins).
+argument policy or description screening. When pinning or injection blocking
+requires fresh discovery, any advertised MCP 2026 tool-list TTL is set to
+zero. A client can then refresh a page after restarting the wrapper or after
+a pending pin is approved. See the [pin file contract](docs/policy.md#tool-pins).
 
 ## Result scanning
 
@@ -81,6 +84,10 @@ cannot sidestep scanning by returning a tool error. Prompt injection
 diagnostics use stderr to keep flags out of the upstream-controlled result.
 In block mode, calls require a current, screened definition so guessing a
 hidden tool's name cannot bypass description scanning.
+JWT detection decodes the JOSE header so whitespace in a valid header does
+not hide a compact token. Markdown image detection covers common inline and
+reference forms, including escaped or nested brackets in alt text and a
+reference destination on the next line.
 
 ## Approval (`ask`)
 

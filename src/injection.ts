@@ -7,15 +7,16 @@ export type Finding =
 const tags = /[\u{E0001}\u{E0020}-\u{E007F}]/u;
 const zeroWidth = /[\u00ad\u200b-\u200d\u2060\ufeff]/u;
 const removeZeroWidth = new RegExp(zeroWidth.source, "gu");
+const imageDescription = String.raw`(?:\\[^\r\n]|\[[^\[\]\r\n]*\]|[^\[\]\\\r\n])*`;
 const inlineImage = safeRegex(
-  String.raw`!\[[^\]\n]*\]\(\s*<?(?:https?:)?//`,
+  String.raw`!\[${imageDescription}\]\(\s*<?(?:https?:)?//`,
   "i",
 );
 const imageReference = safeRegex(
-  String.raw`!\[([^\]\n]+)\](?:\[([^\]\n]*)\])?`,
+  String.raw`!\[(${imageDescription})\](?:\[([^\]\n]*)\])?`,
 );
 const remoteReference = safeRegex(
-  String.raw`^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*<?(?:https?:)?//`,
+  String.raw`^[ \t]{0,3}\[([^\]\n]+)\]:[ \t]*(?:(?:\r\n?|\n)[ \t]*)?<?(?:https?:)?//`,
   "im",
 );
 const instructions = [

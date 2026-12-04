@@ -235,11 +235,13 @@ export class Router {
         )
           return rpcError(pending.originalSource, discoveryRequired);
         try {
+          const { result } = frame.message;
+          const span = envelope.get("result")!;
           const edit = filterTools(
             this.policy.policy,
             source,
-            frame.message.result,
-            envelope.get("result")!,
+            result,
+            span,
             discovery &&
               ((tools) =>
                 discovery.assess(source, tools, BigInt(pending.forwarded))),
@@ -249,6 +251,15 @@ export class Router {
             return rpcError(pending.originalSource, edit);
           }
           if (edit) edits.push(edit);
+          if (
+            discovery?.guardsCalls &&
+            isObject(result) &&
+            result.resultType === "complete" &&
+            Object.hasOwn(result, "ttlMs")
+          ) {
+            const ttl = members(source, span.start).get("ttlMs")!;
+            edits.push({ span: ttl, value: "0" });
+          }
         } catch {
           discovery?.invalidate();
           return rpcError(pending.originalSource, {

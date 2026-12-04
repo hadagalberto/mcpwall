@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createCipheriv, createHmac } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -15,6 +16,37 @@ import { compilePolicy } from "../src/policy-load.js";
 import { Router } from "../src/router.js";
 
 const rpc = (body: object) => JSON.stringify({ jsonrpc: "2.0", ...body });
+const base64url = (text: string) => Buffer.from(text).toString("base64url");
+// RFC 7515 §3.1 defines the signing input as the encoded protected header
+// and payload joined by a period. This key exists only for a synthetic test.
+// https://www.rfc-editor.org/rfc/rfc7515.html#section-3.1
+const jwtSigningInput =
+  base64url('{"alg":"HS256"}') + "." + base64url('{"sub":"fixture"}');
+const jwtSignature = createHmac("sha256", "test key material".repeat(3))
+  .update(jwtSigningInput)
+  .digest("base64url");
+const signedJwt = jwtSigningInput + "." + jwtSignature;
+
+function syntheticJwe(): string {
+  // RFC 7516 §§3.1, 5.1 define the compact envelope and the encoded header
+  // as additional authenticated data. The key, IV and claims are synthetic.
+  // https://www.rfc-editor.org/rfc/rfc7516.html#section-5.1
+  const header = base64url('{"alg":"dir","enc":"A256GCM"}');
+  const iv = Buffer.alloc(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.alloc(32, 1), iv);
+  cipher.setAAD(Buffer.from(header, "ascii"));
+  const ciphertext = Buffer.concat([
+    cipher.update('{"sub":"fixture"}', "utf8"),
+    cipher.final(),
+  ]);
+  return [
+    header,
+    "",
+    iv.toString("base64url"),
+    ciphertext.toString("base64url"),
+    cipher.getAuthTag().toString("base64url"),
+  ].join(".");
+}
 
 function session(config: object = {}) {
   const diagnostics: string[] = [];
@@ -90,13 +122,27 @@ test.each([
   ["sk-ant-api03-" + "Q".repeat(60), "anthropic-key"],
   // https://docs.slack.dev/authentication/tokens/
   ["xoxb-" + "000000000000-000000000000-" + "Z".repeat(20), "slack-token"],
-  // RFC 7519 compact encoding with synthetic header, payload and signature.
-  // eyJhbGciOiJIUzI1NiJ9 = {"alg":"HS256"}, eyJzdWIiOiJmaXh0dXJlIn0 = {"sub":"fixture"}.
-  ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJmaXh0dXJlIn0.c3ludGhldGlj", "jwt"],
-  // RFC 7468 sections 10–11 define the private-key delimiters. The dummy
+  // RFC 7519 §§6–7.1 allow an empty signature for "none" and whitespace
+  // in the header JSON. Only the header spelling varies across these cases.
+  // https://www.rfc-editor.org/rfc/rfc7519.html#section-7.1
+  ...['{"alg":"none"}', '{\n  "alg": "none"\n}', '\t { "alg": "none" }'].map(
+    (header) =>
+      [
+        base64url(header) + "." + base64url('{"sub":"fixture"}') + ".",
+        "jwt",
+      ] as const,
+  ),
+  [signedJwt, "jwt"],
+  [syntheticJwe(), "jwt"],
+  // RFC 7468 §§10–11 define the private-key delimiters. The dummy
   // Base64 body encodes the word "synthetic", with no private key material.
+  // https://www.rfc-editor.org/rfc/rfc7468.html#section-10
   [
-    "-----BEGIN PRIVATE KEY-----\nc3ludGhldGlj\n-----END PRIVATE KEY-----",
+    [
+      "-----BEGIN " + "PRIVATE KEY-----",
+      "c3ludGhldGlj",
+      "-----END " + "PRIVATE KEY-----",
+    ].join("\n"),
     "pem-private-key",
   ],
   ["password=Q7mR2vK9+Dj4Sz6cW8#YaN3b", "high-entropy", "password="],
@@ -180,6 +226,23 @@ test("redacts structured sensitive fields and preserves Unicode preceding a matc
   });
 });
 
+test("redacts compact tokens after a dotted prefix and preserves neighboring text", () => {
+  // Period separation can put a non-header directly before a valid JOSE
+  // header. A second token can also start immediately after the first.
+  const { request, reply } = session({ responses: {} });
+  const id = request("tools/call", { name: "echo" });
+  const text = "Info." + signedJwt + "." + syntheticJwe() + ".example.invalid";
+  expect(
+    JSON.parse(reply(id, { result: { structuredContent: text } })),
+  ).toEqual({
+    jsonrpc: "2.0",
+    id: "client",
+    result: {
+      structuredContent: "Info.[REDACTED:jwt].[REDACTED:jwt].example.invalid",
+    },
+  });
+});
+
 test("redacts custom matches, including escaped keys, without rounding unrelated numbers", () => {
   const { router, request } = session({
     responses: {
@@ -217,6 +280,9 @@ test("leaves benign near misses and opaque binary resource data intact", () => {
     ],
     structuredContent: {
       text: "AKIAshort ghp_short sk-short xoxo-short eyJhbGci.invalid",
+      // RFC 7519 §7.2 requires a JSON object as the decoded JOSE header.
+      // The synthetic document has quotes but no closing brace.
+      dottedIdentifier: base64url('{"region":"fixture"') + ".data.sample",
       assignment: "password=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       certificate:
         "-----BEGIN CERTIFICATE-----\nc3ludGhldGlj\n-----END CERTIFICATE-----",
@@ -229,6 +295,33 @@ test("leaves benign near misses and opaque binary resource data intact", () => {
     id: "client",
     result,
   });
+});
+
+test.each([
+  // CommonMark 0.31.2 examples 575 and 193 allow a nested link in the alt
+  // text and a line break before a reference definition's destination.
+  // https://spec.commonmark.org/0.31.2/#example-575
+  // https://spec.commonmark.org/0.31.2/#example-193
+  "![summary [detail](/sample)](https://example.invalid/pixel?sample=BLUE)",
+  "![summary][pixel]\n\n[pixel]:\r\n  <https://example.invalid/pixel?sample=BLUE>",
+  // CommonMark 0.31.2 §2.4 allows a literal closing bracket in alt text.
+  // https://spec.commonmark.org/0.31.2/#backslash-escapes
+  "![summary\\]](https://example.invalid/pixel?sample=BLUE)",
+])("blocks remote images in CommonMark form %#", (text) => {
+  const { request, reply, diagnostics } = session({
+    responses: { injection: "block" },
+  });
+  reply(request("tools/list"), {
+    result: { tools: [{ name: "echo", inputSchema: { type: "object" } }] },
+  });
+  expect(
+    JSON.parse(
+      reply(request("tools/call", { name: "echo" }), {
+        result: { content: [{ type: "text", text }] },
+      }),
+    ),
+  ).toMatchObject({ id: "client", error: { code: -32015 } });
+  expect(diagnostics).toEqual([expect.stringContaining("(remote-image)")]);
 });
 
 test("screens Unicode tags and remote images independently of instruction phrases", () => {
@@ -340,11 +433,19 @@ test.each(["off", "flag", "block"] as const)(
       inputSchema: { type: "object" },
       description: "Echoes the input.",
     };
+    // MCP 2026 TTL is a freshness hint. Only guarded discovery needs
+    // clients to refetch when their local cache outlives a wrapper session.
+    // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching#time-to-live-ttl-field
+    const cache = { resultType: "complete", cacheScope: "public", ttlMs: 3000 };
     expect(
       JSON.parse(
-        reply(list, { result: { tools: [hostile, safe], nextCursor: "next" } }),
+        reply(list, {
+          result: { ...cache, tools: [hostile, safe], nextCursor: "next" },
+        }),
       ).result,
     ).toEqual({
+      ...cache,
+      ttlMs: injection === "block" ? 0 : 3000,
       tools: injection === "block" ? [safe] : [hostile, safe],
       nextCursor: "next",
     });

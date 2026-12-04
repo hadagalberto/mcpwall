@@ -1,11 +1,12 @@
 import type { RE2JS } from "re2js";
+import { isObject } from "./jsonrpc.js";
 import { safeRegex } from "./policy-match.js";
 
 export interface RedactionRule {
   id: string;
   regex: RE2JS;
   group?: number;
-  accept?: (text: string) => boolean;
+  matchEnd?: (text: string, start: number, end: number) => number | undefined;
 }
 
 interface Match {
@@ -21,6 +22,9 @@ const awsSecret = /^[A-Za-z0-9+/]{40}$/;
 const sensitiveField = safeRegex("^(?:" + secretField + ")$", "i");
 const token = safeRegex("^" + tokenCharacters + "{20,}$");
 const maxMatches = 16_384;
+const jwsBody = /[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/y;
+const jweBody =
+  /[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/y;
 
 function highEntropy(text: string): boolean {
   const frequencies = new Map<string, number>();
@@ -32,6 +36,25 @@ function highEntropy(text: string): boolean {
     entropy -= fraction * Math.log2(fraction);
   }
   return entropy >= 3.5;
+}
+
+function jwtEnd(text: string, start: number, end: number): number | undefined {
+  const encoded = text.slice(start, end - 1);
+  const bytes = Buffer.from(encoded, "base64url");
+  if (bytes.toString("base64url") !== encoded) return;
+  let header: unknown;
+  try {
+    header = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+    );
+  } catch {
+    return;
+  }
+  if (!isObject(header) || typeof header.alg !== "string" || !header.alg)
+    return;
+  const body = Object.hasOwn(header, "enc") ? jweBody : jwsBody;
+  body.lastIndex = end;
+  return body.test(text) ? body.lastIndex : undefined;
 }
 
 export const builtinRules: readonly RedactionRule[] = [
@@ -69,9 +92,13 @@ export const builtinRules: readonly RedactionRule[] = [
   },
   {
     id: "jwt",
-    regex: safeRegex(
-      String.raw`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)?`,
-    ),
+    // A UTF-8 JSON object starts with "{" or JSON whitespace. These Base64URL
+    // initials cover each of those bytes, including a noncanonical spelling
+    // of the JSON itself (RFC 7519 §7.1).
+    // Match each potential header separately. A rejected header must not
+    // consume later dotted segments that could begin a different JWT.
+    regex: safeRegex(String.raw`\b[CDIe][A-Za-z0-9_-]+\.`),
+    matchEnd: jwtEnd,
   },
   {
     id: "pem-private-key",
@@ -91,7 +118,8 @@ export const builtinRules: readonly RedactionRule[] = [
       "i",
     ),
     group: 1,
-    accept: highEntropy,
+    matchEnd: (text, start, end) =>
+      highEntropy(text.slice(start, end)) ? end : undefined,
   },
 ];
 
@@ -111,12 +139,12 @@ export class Redactor {
       const matcher = rule.regex.matcher(text);
       while (matcher.find()) {
         const start = matcher.start(rule.group);
-        const end = matcher.end(rule.group);
-        if (
-          start === end ||
-          (rule.accept && !rule.accept(text.slice(start, end)))
-        )
-          continue;
+        const matchedEnd = matcher.end(rule.group);
+        if (start === matchedEnd) continue;
+        const end = rule.matchEnd
+          ? rule.matchEnd(text, start, matchedEnd)
+          : matchedEnd;
+        if (end === undefined) continue;
         if (matches.length === maxMatches)
           throw new Error("Too many redactions");
         matches.push({ start, end, priority });

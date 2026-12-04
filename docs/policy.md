@@ -141,18 +141,20 @@ redaction is rejected, as is a body too deeply nested to inspect safely.
 | `openai-key`      | `sk-` keys, including project, service account and admin variants                                                                                                  |
 | `anthropic-key`   | `sk-ant-` keys                                                                                                                                                     |
 | `slack-token`     | `xox…-` and `xapp-` tokens                                                                                                                                         |
-| `jwt`             | Compact three- or five-segment tokens with a typical Base64URL JSON header                                                                                         |
+| `jwt`             | Compact three- or five-segment tokens whose Base64URL header decodes to a JSON object with an `alg` string                                                         |
 | `pem-private-key` | Blocks delimited by PEM private-key headers and footers                                                                                                            |
 | `high-entropy`    | Common secret, token, API-key and password assignments or JSON fields whose values have at least 20 token characters and 3.5 bits of Shannon entropy per character |
 
 Injection screening applies to all strings in visible tool definitions,
 including descriptions inside schemas, and to the same tool response text
 that redaction sees. It looks for Unicode tags, selected zero-width
-characters, remote Markdown images (including reference syntax), role
+characters, remote Markdown images, role
 impersonation, and instruction override or disclosure phrases in English,
-Portuguese, Spanish and French. The
+Portuguese, Spanish and French. The Markdown checks include a nested bracket
+pair or escaped closing bracket in alt text and reference destinations that
+start on the next line. The
 [labelled synthetic corpus](../test/fixtures/injection-corpus.json) contains
-38 examples. It yields 85.0% precision and 94.4% recall (17 true positives,
+42 examples. It yields 87.0% precision and 95.2% recall (20 true positives,
 3 false positives and 1 false negative). The test reports these values and
 enforces floors of 80% precision and 90% recall on that corpus.
 
@@ -175,7 +177,9 @@ approved. `ask` returns the approval-required code.
 The client lists tools at the start of a wrapper session and after a
 `notifications/tools/list_changed` event. Previously observed definitions
 and in-flight list responses become stale after that event. Calls need a
-fresh observation, including calls to tools on later pages.
+fresh observation, including calls to tools on later pages. With pinning or
+injection blocking enabled, an advertised MCP 2026 tool-list TTL is set to
+zero so clients can refresh discovery after a wrapper restart or pin approval.
 
 ```sh
 node dist/cli.js pins list .tmp/example-pins.json
@@ -199,6 +203,8 @@ lock or invalid pin file causes the check to fail closed.
   secrets fragmented across multiple strings and alternate encodings. It
   leaves image and audio payloads opaque, as well as embedded blobs that
   fail canonical Base64 or UTF-8 decoding.
+  JWT matching inspects the header and compact shape without verifying
+  signatures or decrypting payloads.
   It performs no network lookups and does not fetch linked resources.
   Redacting fields can change a result's application schema or a resource URI.
 - Injection screening is a heuristic. Quoted instructions, emoji and

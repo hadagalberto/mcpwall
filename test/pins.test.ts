@@ -124,6 +124,35 @@ test("writes first-sight fingerprints, ignores member order, detects changes acr
   });
 });
 
+test("marks pinned modern discovery pages immediately stale", () => {
+  // MCP 2026 caches tools/list per page. A positive TTL could carry a
+  // tool list into a fresh wrapper session, which has no observations,
+  // or keep a changed tool hidden after the local user approves it.
+  // https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/caching#time-to-live-ttl-field
+  const modern = {
+    resultType: "complete",
+    ttlMs: 300_000,
+    cacheScope: "private",
+    tools: [def],
+    nextCursor: "second",
+  };
+  const initial = session();
+  expect(
+    JSON.parse(initial.server({ id: initial.start(), result: modern }).source),
+  ).toEqual({
+    jsonrpc: "2.0",
+    id: "list",
+    result: { ...modern, ttlMs: 0 },
+  });
+  const next = session();
+  const updated = { ...modern, tools: [changed] };
+  const list = () =>
+    JSON.parse(next.server({ id: next.start(), result: updated }).source);
+  expect(list().result).toEqual({ ...updated, ttlMs: 0, tools: [] });
+  expect(run(["pins", "approve", filename, "echo", candidate]).status).toBe(0);
+  expect(list().result).toEqual({ ...updated, ttlMs: 0 });
+});
+
 test.each([
   { ...def, inputSchema: { type: "object", required: ["sample"] } },
   { ...def, annotations: { readOnlyHint: false } },
