@@ -69,6 +69,75 @@ test("canonicalizes nested JSON using the RFC 8785 ordering and number vectors",
     '{"10":1,"2":2,"a":[0,1e+30,5e-324,{"a":333333333.3333333,"z":"€\\n"}],"😀":3,"￿":4}',
   );
 });
+test("matches the RFC 8785 §3.2.2-3.2.3 example, sorting example and Appendix B", () => {
+  // Input and output copied from RFC 8785 §3.2.2 and §3.2.3.
+  // https://www.rfc-editor.org/rfc/rfc8785.html#section-3.2.2
+  // Spell the RFC's JSON escapes with code points so no editor or formatter
+  // can turn them into the characters they denote.
+  const slash = String.fromCharCode(92);
+  const esc = (hex: string) => slash + "u" + hex;
+  const input = `{
+    "numbers": [333333333.33333329, 1E30, 4.50,
+                2e-3, 0.000000000000000000000000001],
+    "string": "${esc("20ac")}$${esc("000F")}${esc("000a")}A'${esc("0042")}${esc("0022")}${esc("005c")}${slash}${slash}${slash}"${slash}/",
+    "literals": [null, true, false]
+  }`;
+  expect(canonicalJson(JSON.parse(input))).toBe(
+    String.raw`{"literals":[null,true,false],"numbers":[333333333.3333333,1e+30,4.5,0.002,1e-27],"string":"€$\u000f\nA'B\"\\\\\"/"}`,
+  );
+  // RFC 8785 §3.2.3 property sorting example. JSON.parse would move the
+  // integer-like key "1" to the front, so read the keys from the raw text.
+  const sorting = String.raw`{
+    "€": "Euro Sign",
+    "\r": "Carriage Return",
+    "דּ": "Hebrew Letter Dalet With Dagesh",
+    "1": "One",
+    "😀": "Emoji: Grinning Face",
+    "\u0080": "Control",
+    "ö": "Latin Small Letter O With Diaeresis"
+  }`;
+  const keys = [
+    ...canonicalJson(JSON.parse(sorting)).matchAll(/"((?:[^"\\]|\\.)*)":/g),
+  ].map((match) => JSON.parse('"' + match[1] + '"') as string);
+  expect(keys).toEqual(["\r", "1", "\u0080", "ö", "€", "😀", "דּ"]);
+  // RFC 8785 Appendix B: IEEE 754 bit patterns and their serializations.
+  // https://www.rfc-editor.org/rfc/rfc8785.html#appendix-B
+  for (const [bits, expected] of [
+    ["0000000000000000", "0"],
+    ["8000000000000000", "0"],
+    ["0000000000000001", "5e-324"],
+    ["8000000000000001", "-5e-324"],
+    ["7fefffffffffffff", "1.7976931348623157e+308"],
+    ["ffefffffffffffff", "-1.7976931348623157e+308"],
+    ["4340000000000000", "9007199254740992"],
+    ["c340000000000000", "-9007199254740992"],
+    ["4430000000000000", "295147905179352830000"],
+    ["44b52d02c7e14af5", "9.999999999999997e+22"],
+    ["44b52d02c7e14af6", "1e+23"],
+    ["44b52d02c7e14af7", "1.0000000000000001e+23"],
+    ["444b1ae4d6e2ef4e", "999999999999999700000"],
+    ["444b1ae4d6e2ef4f", "999999999999999900000"],
+    ["444b1ae4d6e2ef50", "1e+21"],
+    ["3eb0c6f7a0b5ed8c", "9.999999999999997e-7"],
+    ["3eb0c6f7a0b5ed8d", "0.000001"],
+    ["41b3de4355555553", "333333333.3333332"],
+    ["41b3de4355555554", "333333333.33333325"],
+    ["41b3de4355555555", "333333333.3333333"],
+    ["41b3de4355555556", "333333333.3333334"],
+    ["41b3de4355555557", "333333333.33333343"],
+    ["becbf647612f3696", "-0.0000033333333333333333"],
+    ["43143ff3c1cb0959", "1424953923781206.2"],
+  ] as const)
+    expect(canonicalJson(Buffer.from(bits, "hex").readDoubleBE(0))).toBe(
+      expected,
+    );
+  // Appendix B lists NaN and Infinity as invalid.
+  for (const bits of ["7fffffffffffffff", "7ff0000000000000"])
+    expect(() =>
+      canonicalJson(Buffer.from(bits, "hex").readDoubleBE(0)),
+    ).toThrow();
+});
+
 test.each([Infinity, "\ud800", { "\udc00": 1 }])(
   "rejects non-I-JSON values %#",
   (value) => {
