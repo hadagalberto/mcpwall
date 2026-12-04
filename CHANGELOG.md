@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Security review fixes (docs/REVIEW-2026-12.md): task results from
+  `tasks/result`, `tasks/get` and task notifications are now scanned; URL
+  wildcards `*` and `*.<name>` never match literal private hosts; denied
+  path globs match NFC and NFD spellings alike; the injection heuristic
+  covers common MCP tool-poisoning phrasing; Windows installs refuse to
+  wrap commands that resolve to `.cmd` or `.bat` files.
 - Added SDK pipeline tests across stdio and Streamable HTTP, generated
   framing and JSON-RPC tests, and executable install-from-Git examples.
 - Added the threat model, a read-only policy example, and an opt-in stdio
