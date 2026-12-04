@@ -1,0 +1,76 @@
+# mcpwall — a policy firewall for MCP servers
+
+## Purpose
+
+AI coding agents (Claude Code, Codex, Cursor, VS Code, Claude Desktop…) call tools exposed by Model Context Protocol (MCP) servers. Those servers run with the user's privileges and their tool descriptions and results flow straight into the model's context. `mcpwall` sits between an MCP client and one MCP server and enforces a local, auditable policy on every message:
+
+- which tools the model may see and call, with which arguments;
+- what may come back (secret redaction, prompt-injection flags, size limits);
+- detection of tool definitions that change after approval ("rug pull" / tool poisoning);
+- a tamper-evident audit log of everything that crossed the wall.
+
+It is a drop-in wrapper: `mcpwall wrap --policy policy.yaml -- npx some-mcp-server`.
+
+## Protocol
+
+- Target the current MCP specification revision (fetch it from https://modelcontextprotocol.io/specification and pin the revision string in code and docs). Support at least the two most recent revisions in version negotiation; reject unknown ones the way the spec says.
+- Work at the JSON-RPC 2.0 message level (https://www.jsonrpc.org/specification). Unknown methods and notifications are forwarded untouched unless policy says otherwise, so new protocol features keep working.
+- Correctly proxy: initialize/initialized, ping, tools/list (with pagination cursors), tools/call, resources/*, prompts/*, completion, logging, notifications/progress, notifications/cancelled (cancellation must reach the server and the pending request must be cleaned up), `*/list_changed` notifications, sampling and elicitation requests that the *server* sends to the client (reverse direction), and request id handling for both directions without collisions.
+- Transports:
+  - stdio: spawn the upstream server as a child process; newline-delimited JSON framing per spec; forward stderr to our stderr (bounded); propagate exit codes and signals; clean shutdown on stdin EOF.
+  - Streamable HTTP: `mcpwall serve` exposes a Streamable HTTP endpoint and forwards to an upstream that is either stdio or Streamable HTTP. Handle `Mcp-Session-Id`, SSE responses, resumability headers, and Origin validation (DNS-rebinding protection) as the spec requires. Bind to 127.0.0.1 by default.
+- Use the official TypeScript SDK (`@modelcontextprotocol/sdk`) only in tests, as an independent real client and real server to prove interoperability.
+
+## Policy
+
+YAML file, validated against a published JSON Schema (`schema/policy.schema.json`), with clear error messages including line/column.
+
+- `default: allow | deny | ask` per server.
+- Rules match on tool name (exact or glob) and on arguments:
+  - JSON Schema fragments for arguments;
+  - regex (with a safe engine or bounded patterns: no catastrophic backtracking);
+  - path rules for filesystem-like arguments: allowed roots, denied globs, canonicalisation (resolve `..`, symlinks, Windows drive letters, UNC and `\\?\` prefixes, case-insensitivity on Windows/macOS) before matching;
+  - URL rules (scheme/host allow-lists, block private/loopback/link-local ranges after DNS resolution is NOT done by us — match on the literal host and document it).
+- Actions: `allow`, `deny` (returns a JSON-RPC error with a stable code and a message telling the model why), `ask` (human approval), `redact` (on results).
+- `tools/list` filtering: denied tools are removed from the list the client sees, and calls to them are denied even if the client guesses the name.
+- Rate limits per tool (token bucket) and a max-concurrent-calls limit.
+- Response rules: max result size, redaction patterns, injection scanning mode (`off | flag | block`).
+
+## Tool pinning (rug-pull detection)
+
+On first sight, store a hash of each tool's name, description, input schema and annotations in a local pin file. On later sessions or `list_changed`, any difference is reported; policy decides `warn | block | ask`. `mcpwall pins approve` accepts the new definition.
+
+## Result scanning
+
+- Secret redaction with a documented rule set (AWS keys, GitHub tokens, OpenAI/Anthropic keys, Slack tokens, JWTs, PEM private keys, generic high-entropy assignments) plus user rules. Replacement is `[REDACTED:<rule>]`. Must handle text content, structured content and embedded resources.
+- Prompt-injection heuristics on tool results and tool descriptions (instructions addressed to the model, hidden Unicode tag characters and zero-width text, markdown image exfiltration URLs, “ignore previous instructions” families in several languages including Portuguese and Spanish). This is a heuristic: document precision/recall on a labelled synthetic corpus kept in the repo, and say plainly it is not a guarantee.
+
+## Approval (`ask`)
+
+1. If the client declared the elicitation capability, ask through MCP elicitation.
+2. Else, if `--approve-cmd` is configured, run it with the call as JSON on stdin (timeout, bounded output); exit code 0 approves.
+3. Else deny, with a message saying approval was required.
+Approvals can be remembered for the session or persisted (`always` for this exact tool + argument pattern).
+
+## Audit log
+
+Append-only JSONL. Every record has a monotonically increasing sequence, timestamp, direction, method, tool, decision, rule id, latency, and `prev_hash`/`hash` (SHA-256 chain over canonical JSON, RFC 8785 JCS). Arguments and results are stored redacted. `mcpwall audit verify` detects any modification, deletion or reordering and reports the first bad record. Log rotation keeps the chain across files.
+
+## CLI
+
+- `mcpwall wrap [--policy] [--audit] [--pins] [--approve-cmd] -- <cmd> [args…]`
+- `mcpwall serve --upstream <cmd|url> [--port] [--host]`
+- `mcpwall check <policy.yaml>` — validate and explain the policy.
+- `mcpwall test <policy.yaml> --call '<json>'` — dry-run a decision.
+- `mcpwall audit verify|tail|stats <file>`
+- `mcpwall pins list|approve|reset`
+- `mcpwall install <client>` — rewrite the MCP config of Claude Code, Claude Desktop, Cursor, VS Code and Codex so each server runs through `mcpwall wrap`. Always `--dry-run` first by default, writes a backup, is idempotent and reversible (`mcpwall uninstall`). Config file locations must come from each client's official documentation (cite them).
+
+## Quality bar
+
+- TypeScript strict, ESM, Node ≥ 22. Zero `any` in public API. Runtime dependencies kept minimal and justified in docs.
+- Tests: vitest. Unit tests for every policy primitive, property tests (fast-check) for path canonicalisation and matching, interop tests with the official SDK over stdio and Streamable HTTP, adversarial tests for every security claim (path traversal, symlink escape, Unicode confusables in tool names, id collision, oversized messages, malformed JSON, slow-loris upstream, server-initiated requests).
+- Overhead benchmark (p50/p99 added latency per call, messages/s) — opt-in, results in docs.
+- CI (GitHub Actions): ubuntu, windows, macos × Node 22 and 24; lint, typecheck, tests, coverage ≥ 90 % lines, package contents check (`npm pack --dry-run`, publint, attw).
+- Docs: README (en) + README.pt-BR.md, `docs/policy.md`, `docs/threat-model.md` (what is and is not protected; the wall cannot stop a malicious server from doing harm outside MCP), `docs/clients.md`, CHANGELOG.
+- Install from git/source documented. Nothing is published. A release workflow may exist but only `workflow_dispatch` with a dry run by default.
