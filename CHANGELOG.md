@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Bound stdio request correlation, reject lossy YAML numbers, and release HTTP
+  sessions on audit write failures. Legacy SSE replay preserves UTF-8 cursors
+  and retry fields, and modern subscription cancellation frees the stream.
+- Reject Windows batch shims specified by an extensionless path. Verify the
+  source-install examples without registry access during tests.
 - Security review fixes (docs/REVIEW-2026-12.md): task results from
   `tasks/result`, `tasks/get` and task notifications are now scanned; URL
   wildcards `*` and `*.<name>` never match literal private hosts; denied

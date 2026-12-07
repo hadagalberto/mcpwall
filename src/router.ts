@@ -65,7 +65,7 @@ interface ResumeApproval {
 
 interface RouterOptions {
   approval?: ApprovalSession;
-  audit?: AuditLog;
+  audit?: Pick<AuditLog, "append">;
   emit?: (routed: Routed, key?: Id) => void;
   fail?: () => void;
   maxReverseRequests?: number;
@@ -86,6 +86,7 @@ interface Waiting {
 }
 
 const maxWaiting = 32;
+const maxPending = 4096;
 
 function rpcError(id: string, error: PolicyError): string {
   return (
@@ -368,6 +369,16 @@ export class Router {
         (side === "client" && this.waiting.has(key))
       )
         throw new Error("Duplicate in-flight request ID");
+      if (outgoing.forwarded.size === maxPending) {
+        event.decision = "deny";
+        return {
+          destination: side,
+          source: rpcError(originalSource, {
+            code: -32000,
+            message: "Too many pending requests",
+          }),
+        };
+      }
       let release: (() => void) | undefined;
       let tool =
         this.options.audit &&

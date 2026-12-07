@@ -96,6 +96,41 @@ test("bounds policy inputs and rejects non-regular files", () => {
   );
 });
 
+test.each(["1.0000000000000001", "1e-400", "9007199254740993"])(
+  "reports a source location for an inexact policy number %s",
+  (literal) => {
+    // JSON Schema 2020-12 uses mathematical equality for const. A policy
+    // number must not silently become a different number during YAML loading.
+    // https://json-schema.org/draft/2020-12/json-schema-validation#name-const
+    expect(() =>
+      compilePolicy(
+        `default: deny\nrules:\n  - tool: report\n    action: allow\n    arguments:\n      schema:\n        properties:\n          count: {const: ${literal}}\n`,
+        "numbers.yaml",
+      ),
+    ).toThrow(/^numbers\.yaml:8:26:.*without rounding/);
+  },
+);
+
+test("preserves equivalent YAML core number spellings in policy schemas", () => {
+  // YAML 1.2.2 §10.3 defines these scalar spellings as 16, 8 and 0.5.
+  // https://yaml.org/spec/1.2.2/#103-core-schema
+  const policy = compilePolicy(`default: deny
+rules:
+  - tool: report
+    action: allow
+    arguments:
+      schema:
+        properties:
+          values: {const: [0x10, 0o10, +.50]}
+`);
+  expect(policy.decide("report", { values: [16, 8, 0.5] }).action).toBe(
+    "allow",
+  );
+  expect(policy.decide("report", { values: [16, 8, 0.51] }).action).toBe(
+    "deny",
+  );
+});
+
 test("evaluates local schema references and exact decimal multiples", () => {
   // Draft 2020-12 Validation §6.2.1 requires division to produce an integer.
   // https://json-schema.org/draft/2020-12/json-schema-validation#name-multipleof

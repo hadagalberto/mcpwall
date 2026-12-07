@@ -225,10 +225,15 @@ export class HttpUpstream {
           const event = next.value;
           if (event.retry !== undefined)
             retry = Math.min(event.retry, 2_147_483_647);
-          if (event.id !== undefined)
-            cursor = /^[\x21-\x7e]{1,1024}$/.test(event.id)
-              ? event.id
-              : undefined;
+          if (event.id !== undefined) {
+            // Last-Event-ID uses UTF-8, while fetch Headers takes a ByteString.
+            cursor =
+              event.id.length > 0 &&
+              Buffer.byteLength(event.id) <= 1024 &&
+              !/^ | $|\p{Cc}/u.test(event.id)
+                ? Buffer.from(event.id).toString("latin1")
+                : undefined;
+          }
           if (event.source && receive(parseMessage(event.source))) return;
         }
       } finally {

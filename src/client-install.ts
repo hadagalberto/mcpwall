@@ -70,14 +70,19 @@ export function windowsBatchTarget(
 ): string | undefined {
   const extension = path.win32.extname(command).toLowerCase();
   if (extension === ".cmd" || extension === ".bat") return command;
-  if (extension || /[\\/:]/.test(command)) return undefined;
+  if (extension) return undefined;
+  const explicit = /[\\/:]/.test(command);
   const directories = (env.PATH ?? env.Path ?? "").split(";").filter(Boolean);
   // libuv searches every PATH entry for .com and .exe images only, so an
   // image anywhere on PATH launches even if a shim appears earlier.
   const candidates = (suffixes: string[]) =>
-    directories.flatMap((directory) =>
-      suffixes.map((suffix) => path.win32.join(directory, command + suffix)),
-    );
+    explicit
+      ? suffixes.map((suffix) => command + suffix)
+      : directories.flatMap((directory) =>
+          suffixes.map((suffix) =>
+            path.win32.join(directory, command + suffix),
+          ),
+        );
   if (candidates([".com", ".exe"]).some(exists)) return undefined;
   return candidates([".cmd", ".bat"]).find(exists);
 }
