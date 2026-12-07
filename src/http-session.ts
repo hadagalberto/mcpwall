@@ -89,6 +89,7 @@ export class HttpSession {
       )
         options.stderr.write(line);
     };
+    const audit = options.audit;
     this.router = new Router(
       options.policy?.session(),
       options.pins,
@@ -96,7 +97,19 @@ export class HttpSession {
       {
         maxReverseRequests: 32,
         ...(options.approval && { approval: options.approval }),
-        ...(options.audit && { audit: options.audit }),
+        ...(audit && {
+          audit: {
+            append: (event) => {
+              try {
+                audit.append(event);
+              } catch {
+                this.report("Could not write HTTP session audit record");
+                void this.close();
+                throw new HttpError(500, "Could not record MCP audit event");
+              }
+            },
+          },
+        }),
         emit: (routed, key) =>
           this.dispatch(
             routed,
@@ -335,6 +348,21 @@ export class HttpSession {
 
   private receive(frame: Frame, exchange?: Exchange, status = 200): void {
     if (this.stop.signal.aborted) return;
+    if (this.modern && exchange && this.pending.get(exchange.key) !== exchange)
+      return;
+    const subscriptionCancelled =
+      this.modern &&
+      frame.kind === "notification" &&
+      frame.message.method === "notifications/cancelled";
+    if (
+      subscriptionCancelled &&
+      (exchange?.request.message.method !== "subscriptions/listen" ||
+        !isObject(frame.message.params) ||
+        frame.message.params.requestId !== exchange.forwarded)
+    )
+      throw new Error(
+        "Upstream cancellation differs from the subscription stream",
+      );
     if (
       this.modern &&
       frame.kind === "notification" &&
@@ -350,6 +378,7 @@ export class HttpSession {
     const routed = this.router.route("server", frame);
     if (routed?.destination !== "client") return;
     this.deliver(routed.source, exchange, status);
+    if (subscriptionCancelled && exchange) this.finish(exchange);
   }
 
   private deliver(source: string, exchange?: Exchange, status = 200): void {

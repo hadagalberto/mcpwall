@@ -17,14 +17,17 @@ unsolicited upstream messages. A GET with `Last-Event-ID` can reattach to a
 disconnected POST or GET stream within the same session. An invalid,
 expired or foreign cursor gets HTTP 404. DELETE closes the session.
 mcpwall resumes interrupted upstream SSE with an upstream cursor when
-available. It never retries the original POST. See the
+available. Upstream cursors support up to 1024 UTF-8 bytes, with no control
+characters or surrounding spaces. The wall uses the latest cursor even if
+it arrived on an event type whose data was ignored.
+Resumption sends a GET without repeating the original POST. See the
 [2025-11-25 transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 
 MCP 2026-07-28 uses POST and request-scoped SSE, including for
 `subscriptions/listen`. Include the version and required request metadata
-headers. Closing the response cancels the request. Modern requests do not
-receive transport session IDs or replay cursors. mcpwall retains local
-policy, discovery and approval state for requests from the same connection
+headers. Closing the response cancels the request. The wall forwards a server
+cancellation for the subscription on that stream and ends the response.
+mcpwall retains local policy, discovery and approval state for requests from the same connection
 identity. It forwards custom `Mcp-Param-*` headers to the configured modern
 HTTP upstream, which validates their schema and values. The policy engine
 evaluates the JSON-RPC body. See the

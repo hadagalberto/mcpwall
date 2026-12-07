@@ -13,7 +13,7 @@ import {
   type ValidateFunction,
 } from "ajv/dist/2020.js";
 import { isMap, isScalar, LineCounter, parseAllDocuments, visit } from "yaml";
-import { decimalMultiple } from "./decimal.js";
+import { decimalMultiple, sameDecimal } from "./decimal.js";
 import type { InjectionMode } from "./injection.js";
 import { isObject } from "./jsonrpc.js";
 import type { PinMode } from "./pins.js";
@@ -379,12 +379,20 @@ export function compilePolicy(
           node.range?.[0] ?? 0,
           "Policy nesting exceeds 64 levels",
         );
-      if (
-        isScalar(node) &&
-        typeof node.value === "number" &&
-        !Number.isFinite(node.value)
-      )
-        throw atOffset(node.range?.[0] ?? 0, "Expected a finite number");
+      if (isScalar(node) && typeof node.value === "number") {
+        if (!Number.isFinite(node.value))
+          throw atOffset(node.range?.[0] ?? 0, "Expected a finite number");
+        const token = node.source!;
+        const exact =
+          node.format === "HEX" || node.format === "OCT"
+            ? BigInt(token) === BigInt(node.value)
+            : sameDecimal(token.replace(/^\+/, ""), node.value);
+        if (!exact)
+          throw atOffset(
+            node.range?.[0] ?? 0,
+            "Policy number cannot be represented without rounding",
+          );
+      }
     },
   });
   const located: LocatedError = (where, message, useKey) => {

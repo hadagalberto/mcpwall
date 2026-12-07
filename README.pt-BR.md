@@ -72,6 +72,10 @@ do endpoint em `--upstream`. Consulte o [guia do transporte HTTP](docs/http.md).
 
 ## Limitações
 
+A entrada stdio incompleta pode aguardar até o prazo da sessão. Cada direção
+permite até 4096 requisições encaminhadas e ainda pendentes. Requisições
+acima do limite recebem o erro JSON-RPC `-32000`.
+
 O [modelo de ameaças](docs/threat-model.md) descreve o alcance das políticas e
 o que depende do cliente, do servidor e do ambiente de execução. A análise de
 resultados usa padrões e heurísticas que podem deixar passar credenciais e
