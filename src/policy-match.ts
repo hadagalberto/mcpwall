@@ -205,12 +205,16 @@ export function privateHost(hostname: string): boolean {
   const embedded = (high: number, low: number) => high * 65536 + low;
   const zeroPrefix = g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0;
   // RFC 4291 §2.5.2-2.5.5: unspecified, loopback, IPv4-compatible and
-  // IPv4-mapped addresses. Only ::1 is loopback among the others.
+  // IPv4-mapped addresses. Their low 32 bits are an IPv4 address, so ::
+  // and ::1 read as 0.0.0.0 and 0.0.0.1 in this-network 0.0.0.0/8.
   if (g0 === 0 && zeroPrefix && (g5 === 0 || g5 === 0xffff))
-    return g5 === 0 && g6 === 0 ? g7 <= 1 : privateIpv4(embedded(g6, g7));
+    return privateIpv4(embedded(g6, g7));
   // RFC 6052 NAT64 well-known prefix 64:ff9b::/96.
   if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0)
     return g5 === 0 && privateIpv4(embedded(g6, g7));
+  // RFC 8215 local-use NAT64 prefix 64:ff9b:1::/48 is not globally
+  // reachable, and its translator may sit in front of any IPv4 network.
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 1) return true;
   if (g0 === 0x2002) return privateIpv4(embedded(g1, g2)); // RFC 3056 6to4
   return (
     (g0 & 0xfe00) === 0xfc00 || // RFC 4193 unique local
