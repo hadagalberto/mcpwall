@@ -17,7 +17,7 @@ It is a drop-in wrapper: `mcpwall wrap --policy policy.yaml -- npx some-mcp-serv
 - Work at the JSON-RPC 2.0 message level (https://www.jsonrpc.org/specification). Unknown methods and notifications are forwarded untouched unless policy says otherwise, so new protocol features keep working.
 - Correctly proxy: initialize/initialized, ping, tools/list (with pagination cursors), tools/call, `resources/*`, `prompts/*`, completion, logging, notifications/progress, notifications/cancelled (cancellation must reach the server and the pending request must be cleaned up), `*/list_changed` notifications, sampling and elicitation requests that the _server_ sends to the client (reverse direction), and request id handling for both directions without collisions.
 - Transports:
-  - stdio: launch a single executable with literal arguments. Bound each UTF-8 frame on both inputs, defaulting to 16 MiB, and end the connection on malformed or oversized input so invalid frames never reach the other peer. Forward at most 64 KiB of upstream stderr per process. Close upstream stdin on client EOF, bound cleanup with termination escalation, and propagate upstream exit codes and POSIX signals. Use a configurable total subprocess lifetime (24 hours by default) so stalled sessions have a deadline.
+  - stdio: launch a single executable with literal arguments. Bound each UTF-8 frame on both inputs, defaulting to 16 MiB, and end the connection on malformed or oversized input so invalid frames never reach the other peer. Retain at most 4096 forwarded requests per direction and reject excess requests with JSON-RPC error `-32000`. This bounds correlation state when a peer keeps sending requests without waiting for replies. Forward at most 64 KiB of upstream stderr per process. Close upstream stdin on client EOF, bound cleanup with termination escalation, and propagate upstream exit codes and POSIX signals. Use a configurable total subprocess lifetime (24 hours by default) so stalled sessions have a deadline.
   - Streamable HTTP: `mcpwall serve` exposes a Streamable HTTP endpoint and forwards to an upstream that is either stdio or Streamable HTTP. Handle `Mcp-Session-Id`, SSE responses, resumability headers, and Origin validation (DNS-rebinding protection) as the spec requires. Bind to 127.0.0.1 by default.
 - Use the official TypeScript SDK (`@modelcontextprotocol/sdk`) only in tests, as an independent real client and real server to prove interoperability.
 
@@ -25,13 +25,17 @@ Milestone 5 serves `/mcp` and uses the same router for both upstream transports.
 The 2025-11-25 HTTP binding has isolated sessions and bounded SSE replay.
 The 2026-07-28 binding uses request-scoped replies and cancellation on
 disconnect because that revision removes transport session IDs and GET
-streams. The wall terminates each HTTP hop and issues its own session and
-event IDs so clients cannot select upstream sessions or replay cursors. The
-[HTTP transport guide](docs/http.md) describes limits and the local trust model.
+streams. A correlated upstream subscription cancellation also closes the
+downstream stream and releases its pending request. Legacy SSE resumption
+uses the upstream cursor and retry interval, including cursor updates from
+events whose payloads are ignored. The wall terminates each HTTP hop and
+issues its own session and event IDs to keep upstream session and replay state
+local. The [HTTP transport guide](docs/http.md) describes limits and the local
+trust model.
 
 ## Policy
 
-YAML file, validated against a published JSON Schema (`schema/policy.schema.json`), with clear error messages including line/column.
+YAML file, validated against a published JSON Schema (`schema/policy.schema.json`), with clear error messages including line/column. Policy numbers must round-trip without changing their value so parsing cannot silently change a predicate or limit.
 
 - `default: allow | deny | ask` per server.
 - Rules match on tool name (exact or glob) and on arguments:
@@ -123,7 +127,8 @@ Append-only JSONL. Every record has a monotonically increasing sequence, timesta
 Milestone 4 uses one writer per audit file and a separate checkpoint because
 a chain alone cannot detect removal of its final records. All audit read
 commands verify the entire history against that checkpoint before reporting
-results. Verification against an adversary who can rewrite the entire
+results. Audit write failures terminate the affected stdio or HTTP session.
+Verification against an adversary who can rewrite the entire
 history requires a trusted external copy of the checkpoint. See
 [approvals and audit](docs/operations.md) for retention and recovery limits.
 

@@ -185,7 +185,6 @@ export async function* readEvents(
   let eventBytes = 0;
   let event = "";
   let id: string | undefined;
-  let retry: number | undefined;
   let first = true;
   let skipLF = false;
   for await (const chunk of bodyChunks(body)) {
@@ -216,17 +215,13 @@ export async function* readEvents(
         const source = lines.join("\n");
         if (Buffer.byteLength(source) > max)
           throw new Error("Upstream SSE data limit exceeded");
-        if (!event || event === "message")
-          yield {
-            ...(id !== undefined && { id }),
-            ...(retry !== undefined && { retry }),
-            ...(source && { source }),
-          };
+        const message = (!event || event === "message") && source;
+        if (id !== undefined || message)
+          yield { ...(id !== undefined && { id }), ...(message && { source }) };
         eventBytes = 0;
         lines = [];
         event = "";
         id = undefined;
-        retry = undefined;
         continue;
       }
       const colon = line.indexOf(":");
@@ -235,7 +230,8 @@ export async function* readEvents(
       if (field === "data") lines.push(value);
       if (field === "event") event = value;
       if (field === "id" && !value.includes("\0")) id = value;
-      if (field === "retry" && /^\d+$/.test(value)) retry = Number(value);
+      if (field === "retry" && /^\d+$/.test(value))
+        yield { retry: Number(value) };
     }
   }
 }

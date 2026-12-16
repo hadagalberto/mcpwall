@@ -31,6 +31,7 @@ import {
 import { afterEach, expect, test } from "vitest";
 import { runCli } from "../src/cli-main.js";
 import { readAudit } from "../src/audit.js";
+import { readEvents } from "../src/http-wire.js";
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -1044,6 +1045,155 @@ test("validates MCP name and forwards encoded request metadata without forwardin
   expect(observed[0]).not.toHaveProperty("authorization");
   expect(observed[0]).not.toHaveProperty("cookie");
 });
+
+test("uses the UTF-8 upstream SSE cursor from an ignored event type", async () => {
+  // WHATWG HTML §9.2.6 updates the last event ID before dispatch by event
+  // type. MCP 2025-11-25 resumes using that ID on GET.
+  // https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
+  // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#resumability-and-redelivery
+  let upstreamId: string | undefined;
+  const upstreamCursors: string[] = [];
+  const peer = await wirePeer((input, req, res) => {
+    if (input.method === "initialize") return initializePeer(res, input);
+    if (req.method === "GET") {
+      const cursor = req.headers["last-event-id"];
+      if (typeof cursor !== "string") return void res.writeHead(405).end();
+      // WHATWG HTML §9.2.3 sends Last-Event-ID as UTF-8. Node presents
+      // incoming header bytes as Latin-1, so decode those bytes explicitly.
+      upstreamCursors.push(Buffer.from(cursor, "latin1").toString("utf8"));
+      res
+        .writeHead(200, { "Content-Type": "text/event-stream" })
+        .end(
+          `data: ${JSON.stringify({ jsonrpc: "2.0", id: upstreamId, result: { resumed: true } })}\n\n`,
+        );
+      return;
+    }
+    if (input.method !== "ping") return void res.writeHead(202).end();
+    upstreamId = input.id;
+    res
+      .writeHead(200, { "Content-Type": "text/event-stream" })
+      .end("event: status\nid: pág. 二\ndata: synthetic status\n\nretry: 0\n");
+  });
+  const url = await wall(["--port", "0", "--upstream", peer.href]);
+  const headers = await open(url);
+  const wire = await (await post(url, rpc(7, "ping"), headers)).text();
+  expect(upstreamCursors).toEqual(["pág. 二"]);
+  expect(wire).toContain(
+    'data: {"jsonrpc":"2.0","id":7,"result":{"resumed":true}}',
+  );
+  expect(wire).not.toContain("synthetic status");
+});
+
+test("closes an HTTP session when its audit writer rejects a record", async () => {
+  // A record can cross the wall only after the writer accepts it. If the
+  // active file changes under the writer, the documented outcome is session
+  // termination. MCP 2025-11-25 requires 404 for the terminated session ID.
+  // https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#session-management
+  mkdirSync(".tmp", { recursive: true });
+  const scratch = mkdtempSync(".tmp/audit-http-");
+  cleanup.push(() => rmSync(scratch, { recursive: true, force: true }));
+  const filename = `${scratch}/audit.jsonl`;
+  const peer = await sdkServer(true);
+  const url = await wall([
+    "--port",
+    "0",
+    "--upstream",
+    peer.url.href,
+    "--audit",
+    filename,
+  ]);
+  const headers = await open(url);
+  writeFileSync(filename, "changed\n", { flag: "a" });
+  const call = rpc(35, "tools/call", {
+    name: "echo",
+    arguments: { text: "sample" },
+  });
+  const failed = await post(url, call, headers);
+  expect(failed.status).toBe(500);
+  await failed.text();
+  const expired = await post(url, rpc(36, "ping"), headers);
+  expect(expired.status).toBe(404);
+  await expired.text();
+  expect(peer.calls).toEqual([]);
+});
+
+test("applies a complete SSE retry line even when its data block is incomplete", async () => {
+  // WHATWG HTML §9.2.6 changes the retry time on field processing and
+  // discards undispatched data at EOF. Only ASCII digits are valid here.
+  // https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
+  const body = new Response("retry: +2\r\nretry: 17\r\ndata: incomplete\r\n")
+    .body!;
+  const events: unknown[] = [];
+  for await (const event of readEvents(body, 1024)) events.push(event);
+  expect(events).toEqual([{ retry: 17 }]);
+});
+
+test.each(["stdio", "http"] as const)(
+  "ends a cancelled modern subscription backed by %s",
+  async (transport) => {
+    // MCP 2026-07-28 Cancellation defines server-initiated teardown with
+    // notifications/cancelled and the ID of the subscriptions/listen request.
+    // https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/cancellation
+    const method = "subscriptions/listen";
+    const subscription = "io.modelcontextprotocol/subscriptionId";
+    const upstream =
+      transport === "stdio"
+        ? [
+            process.execPath,
+            "--",
+            fileURLToPath(
+              new URL("fixtures/process-peer.mjs", import.meta.url),
+            ),
+            "end-subscription",
+          ]
+        : [
+            (
+              await wirePeer((input, _req, res) => {
+                const send = (method: string, params: object) =>
+                  res.write(
+                    `data: ${JSON.stringify({ jsonrpc: "2.0", method, params })}\n\n`,
+                  );
+                res.writeHead(200, { "Content-Type": "text/event-stream" });
+                send("notifications/subscriptions/acknowledged", {
+                  _meta: { [subscription]: input.id },
+                  notifications: { toolsListChanged: true },
+                });
+                send("notifications/cancelled", { requestId: input.id });
+              })
+            ).href,
+          ];
+    const url = await wall(["--port", "0", "--upstream", ...upstream]);
+    const request = rpc(15, method, {
+      _meta: { "io.modelcontextprotocol/protocolVersion": modernVersion },
+      notifications: { toolsListChanged: true },
+    });
+    const headers = { [protocol]: modernVersion, "Mcp-Method": method };
+    const expected = [
+      {
+        jsonrpc: "2.0",
+        method: "notifications/subscriptions/acknowledged",
+        params: {
+          _meta: { [subscription]: 15 },
+          notifications: { toolsListChanged: true },
+        },
+      },
+      {
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: 15 },
+      },
+    ];
+    for (let attempt = 0; attempt < 17; attempt++) {
+      const response = await post(url, request, headers);
+      expect(response.status).toBe(200);
+      const events: unknown[] = Array.from(
+        (await response.text()).matchAll(/^data: (.+)$/gm),
+        (match) => JSON.parse(match[1]!) as unknown,
+      );
+      expect(events).toEqual(expected);
+    }
+  },
+);
 
 test.each([false, true])(
   "a modern probe sees a legacy upstream's HTTP 400 (JSON response: %s)",

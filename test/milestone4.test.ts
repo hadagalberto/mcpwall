@@ -699,38 +699,57 @@ test("identifies Windows commands that resolve to batch files", () => {
     "D:\\x\\run.CMD",
   );
   expect(windowsBatchTarget("C:\\x\\tool.exe", env, exists)).toBeUndefined();
+  // libuv's search_path checks the specified directory for executable
+  // suffixes when the command includes a path. It does not fall back to PATH.
+  // https://github.com/libuv/libuv/blob/v1.x/src/win/process.c
+  expect(windowsBatchTarget("C:\\tools\\legacy", env, exists)).toBe(
+    "C:\\tools\\legacy.bat",
+  );
+  expect(windowsBatchTarget("C:\\bin\\node", env, exists)).toBeUndefined();
+  expect(windowsBatchTarget("C:\\bin\\npx", env, exists)).toBeUndefined();
   expect(windowsBatchTarget("npx", { Path: "C:\\tools" }, exists)).toBe(
     "C:\\tools\\npx.cmd",
   );
 });
 
-test.runIf(process.platform === "win32")(
-  "install refuses on Windows to wrap a server launched through a batch shim",
-  async () => {
-    const filename = path.join(dir, "mcp.json");
-    const source = '{"mcpServers":{"a":{"command":"npx","args":["fixture"]}}}';
-    writeFileSync(filename, source);
-    writeFileSync(path.join(dir, "npx.cmd"), "@echo off\r\n");
-    let stderr = "";
-    const result = await runCli(
-      ["install", "cursor", "--config", filename, "--apply"],
-      { PATH: dir },
-      {
-        stdin: new PassThrough(),
-        stdout: new PassThrough(),
-        stderr: new Writable({
-          write(chunk: Buffer, _encoding, done) {
-            stderr += chunk.toString();
-            done();
-          },
-        }),
-      },
-    );
+test("install handles a synthetic command according to the host launch rules", async () => {
+  const filename = path.join(dir, "mcp.json");
+  const source = '{"mcpServers":{"a":{"command":"npx","args":["fixture"]}}}';
+  writeFileSync(filename, source);
+  writeFileSync(path.join(dir, "npx.cmd"), "@echo off\r\n");
+  if (process.platform !== "win32")
+    writeFileSync(path.join(dir, "npx"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o700,
+    });
+  let stderr = "";
+  const result = await runCli(
+    ["install", "cursor", "--config", filename, "--apply"],
+    { PATH: dir },
+    {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new Writable({
+        write(chunk: Buffer, _encoding, done) {
+          stderr += chunk.toString();
+          done();
+        },
+      }),
+    },
+  );
+  if (process.platform === "win32") {
     expect(result.code).toBe(2);
     expect(stderr).toContain("batch file");
     expect(readFileSync(filename, "utf8")).toBe(source);
-  },
-);
+  } else {
+    // POSIX command lookup uses the executable named npx and never tries
+    // the neighboring .cmd file. The wrapper must keep the original argv.
+    expect(result.code).toBe(0);
+    expect(stderr).toBe("");
+    const server = JSON.parse(readFileSync(filename, "utf8")).mcpServers.a;
+    expect(server.command).toBe(process.execPath);
+    expect(server.args.slice(1)).toEqual(["wrap", "--", "npx", "fixture"]);
+  }
+});
 
 test("install refuses ambiguous JSON and uninstall refuses to clobber subsequent edits", async () => {
   const filename = path.join(dir, "mcp.json");

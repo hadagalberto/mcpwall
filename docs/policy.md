@@ -5,7 +5,8 @@ launching it. The [published JSON Schema](../schema/policy.schema.json)
 describes the file structure. Files must be UTF-8, at most 256 KiB, and contain
 one document with string mapping keys. The loader reports errors with one-based
 line and column numbers. Duplicate keys, aliases and unresolved YAML tags are
-rejected.
+rejected. A numeric scalar that would change value during parsing is rejected
+at its source location. Equivalent YAML number spellings remain valid.
 
 ## Examples
 

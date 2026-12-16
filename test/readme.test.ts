@@ -49,6 +49,8 @@ test("both READMEs install and build from a git clone", () => {
       GIT_CONFIG_KEY_0: `url.${pathToFileURL(path.resolve(root)).href}.insteadOf`,
       GIT_CONFIG_VALUE_0: remote,
       GIT_ALLOW_PROTOCOL: "file",
+      GIT_CONFIG_GLOBAL: path.join(scratch, "empty.gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
       GIT_TERMINAL_PROMPT: "0",
     };
     const execOptions = {
@@ -87,7 +89,11 @@ test("both READMEs install and build from a git clone", () => {
           ...process.env,
           npm_config_audit: "false",
           npm_config_fund: "false",
-          npm_config_prefer_offline: "true",
+          // npm's offline mode forbids network fallback. CI's initial npm ci
+          // supplies the exact lockfile artifacts before tests start.
+          // https://docs.npmjs.com/cli/v11/using-npm/config#offline
+          npm_config_offline: "true",
+          npm_config_update_notifier: "false",
         },
         timeout: 45_000,
       });

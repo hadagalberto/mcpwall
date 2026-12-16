@@ -143,6 +143,39 @@ test("ignores initialize cancellation and maps its reply normally", () => {
   ).toBe('{"jsonrpc":"2.0","id":8,"result":{"protocolVersion":"2025-11-25"}}');
 });
 
+test.each(["client", "server"] as const)(
+  "bounds pending stdio requests from %s and reuses the released capacity",
+  (sender) => {
+    // MCP recommends resource bounds and cleanup on cancellation. The wall's
+    // budget here is 4096 requests per direction. JSON-RPC §5.1 reserves
+    // -32000 for implementation-defined server errors.
+    // https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/cancellation
+    // https://www.jsonrpc.org/specification
+    const receiver = sender === "client" ? "server" : "client";
+    const router = new Router();
+    const request = (id: number) => frame({ id, method: "fixture/wait" });
+    for (let id = 0; id < 4096; id++)
+      expect(router.route(sender, request(id))?.destination).toBe(receiver);
+    const rejected = router.route(sender, request(4096));
+    expect(rejected?.destination).toBe(sender);
+    expect(JSON.parse(rejected!.source)).toMatchObject({
+      id: 4096,
+      error: { code: -32000 },
+    });
+    expect(router.route(receiver, request(4096))?.destination).toBe(sender);
+    expect(
+      router.route(
+        sender,
+        frame({
+          method: "notifications/cancelled",
+          params: { requestId: 0 },
+        }),
+      )?.destination,
+    ).toBe(receiver);
+    expect(router.route(sender, request(4096))?.destination).toBe(receiver);
+  },
+);
+
 test("rejects duplicate in-flight IDs and ambiguous duplicate control fields", () => {
   const router = transparentRouter();
   router.forward("client", frame({ id: "__proto__", method: "example/wait" }));

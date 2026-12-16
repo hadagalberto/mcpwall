@@ -87,7 +87,7 @@ detects truncation at the end of the log while it remains trustworthy. Keep an
 external copy of the checkpoint to substantiate the history against someone
 who can rewrite both the files and the checkpoint. This is an unkeyed chain.
 
-The writer stops the session on an audit write failure. An abrupt interruption
-may leave a lock, a partial record, or a checkpoint behind the last written
-line. Inspect and preserve the files before removing a stale lock. If a writer
+The writer stops the affected stdio or HTTP session on an audit write failure.
+An abrupt interruption may leave a lock, a partial record, or a checkpoint
+behind the last written line. Inspect and preserve the files before removing a stale lock. If a writer
 rotates or appends during a read, retry verification once it is idle.

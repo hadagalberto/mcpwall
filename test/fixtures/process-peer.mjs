@@ -1,4 +1,5 @@
 import process from "node:process";
+import { createInterface } from "node:readline";
 
 function finishWithFrame() {
   process.stdout.write('{"jsonrpc":"2.0","method":"fixture/closed"}\n');
@@ -6,6 +7,21 @@ function finishWithFrame() {
 }
 
 switch (process.argv[2]) {
+  case "end-subscription":
+    createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id } = JSON.parse(line);
+      const send = (method, params) => {
+        process.stdout.write(
+          JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n",
+        );
+      };
+      send("notifications/subscriptions/acknowledged", {
+        _meta: { "io.modelcontextprotocol/subscriptionId": id },
+        notifications: { toolsListChanged: true },
+      });
+      send("notifications/cancelled", { requestId: id });
+    });
+    break;
   case "arguments":
     process.stdout.write(
       JSON.stringify({

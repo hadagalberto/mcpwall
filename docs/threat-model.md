@@ -53,7 +53,7 @@ transports.
   attacker is in scope. Pattern redaction and omission rules can still leave
   sensitive information in the log. Protect access to audit files, installer
   backups, approval files and pin files.
-- MCP SDK 1.32.2, the newest release, implements revisions up to
+- The locked MCP SDK version, 1.32.2, implements revisions up to
   2025-11-25. The 2026-07-28 paths (per-request metadata, `input_required`
   approvals, request-scoped HTTP) are tested only against peers in this
   repository, not an independent implementation.
@@ -63,8 +63,9 @@ transports.
   Anonymous modern HTTP callers with the same connection identity share
   policy context.
 - Frame and session bounds leave room for resource exhaustion. Partial stdio
-  input can hold a session open until its deadline, and stdio pending requests
-  can grow until completion or cancellation. Rate and concurrency limits
+  input can hold a session open until its deadline. Stdio limits each direction
+  to 4096 forwarded requests, and large frames still consume memory during
+  parsing and routing. Rate and concurrency limits
   apply per session and do not bound work after upstream cancellation.
 
 Additional details are in the [policy guide](policy.md#known-limitations),

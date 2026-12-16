@@ -23,8 +23,8 @@ for how to make editor-managed servers available to that harness.
 
 On Windows, `wrap` starts upstreams without a command shell, which can launch
 only `.exe` and `.com` programs. The installer refuses a configuration whose
-command is, or resolves on `PATH` to, a `.cmd` or `.bat` shim such as `npx`,
-because the wrapped entry could not start. Change that entry to the
+command names a `.cmd` or `.bat` shim explicitly or resolves only to a batch
+shim in a specified directory or through `PATH`. Change that entry to the
 program's `.exe` or to `node` with the package's JavaScript entry first.
 
 This example uses an existing Cursor fixture named `mcp.json`. Preview the

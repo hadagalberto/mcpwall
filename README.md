@@ -84,8 +84,9 @@ audit options as `wrap`. See the [HTTP transport guide](docs/http.md).
   run with the caller's permissions. See the [policy limitations](docs/policy.md#known-limitations)
   for the scope of tool filtering, argument checks and approval decisions.
 - Frame limits apply to each input line. A partial line below the limit can
-  stall until the session deadline, and pending requests can accumulate until
-  their response, cancellation, or session close.
+  stall until the session deadline. Stdio supports up to 4096 forwarded
+  requests in flight per direction. Excess requests receive JSON-RPC error
+  `-32000` until a slot is released.
 - Correlated IDs use strings or numbers within JavaScript's safe integer range.
   The wrapper accepts a single JSON-RPC message per line and ends the connection
   with a diagnostic on malformed input. Upstream stderr is forwarded as raw
